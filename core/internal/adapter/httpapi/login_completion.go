@@ -94,6 +94,8 @@ type LoginCompletionObserver interface {
 type LoginCompletionOptions struct {
 	Admission      *LoginContinuationGate
 	Callback       BrowserLoginCompleter
+	StepUp         BrowserStepUpCompleter
+	StepUpSessions AccountSessionAuthenticator
 	ReturnRouteID  string
 	ReturnPath     string
 	Observer       LoginCompletionObserver
@@ -185,6 +187,14 @@ func (completion *LoginCompletion) Complete(response http.ResponseWriter, reques
 	command, err := input.Command()
 	if err != nil {
 		return ErrInvalidLoginCompletion
+	}
+	isStepUp, stepUpCookieErr := oidc.ReadStepUpCookie(request.Header)
+	if stepUpCookieErr != nil {
+		return ErrInvalidLoginCompletion
+	}
+	if isStepUp {
+		outcome, resultErr = completion.completeStepUp(ctx, response, request, command)
+		return resultErr
 	}
 	// A provider error never accepts an invitation; the cookie then stays
 	// until it expires or the next completion clears it.

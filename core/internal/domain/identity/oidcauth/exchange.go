@@ -51,12 +51,23 @@ func (Code) LogValue() slog.Value { return slog.StringValue("[REDACTED]") }
 // never a public handler, receipt, error, or session API.
 type ExchangeRequest struct {
 	claimed  Claimed
+	stepUp   StepUpClaimed
+	isStepUp bool
 	code     Code
 	verifier Verifier
 }
 
+func newStepUpExchangeRequest(claimed StepUpClaimed, code Code, verifier Verifier) ExchangeRequest {
+	return ExchangeRequest{stepUp: claimed, isStepUp: true, code: code, verifier: verifier}
+}
+
 // Route returns only the original independently allowlisted trust configuration.
-func (request ExchangeRequest) Route() Route { return request.claimed.snapshot.Route() }
+func (request ExchangeRequest) Route() Route {
+	if request.isStepUp {
+		return request.stepUp.snapshot.Route()
+	}
+	return request.claimed.snapshot.Route()
+}
 
 // Code releases original callback material only to the provider port.
 func (request ExchangeRequest) Code() Code { return request.code }
@@ -66,6 +77,9 @@ func (request ExchangeRequest) Verifier() Verifier { return request.verifier }
 
 // IsValid checks request shape, not a reusable public exchange grant.
 func (request ExchangeRequest) IsValid() bool {
+	if request.isStepUp {
+		return request.stepUp.IsValid() && request.code.IsValid() && request.verifier.IsValid()
+	}
 	return request.claimed.IsValid() && request.code.IsValid() && request.verifier.IsValid()
 }
 

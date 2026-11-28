@@ -112,6 +112,7 @@ func validDispatcherCallbackPath(value string) bool {
 	switch value {
 	case LoginPreparePath, LoginStartPath, LoginCallbackContinuePath, LoginContinuationPreparePath,
 		AccountSessionCSRFPreparePath, AccountSessionLogoutPath, AccountSessionLogoutAllPath,
+		AccountSessionStepUpStartPath,
 		AccountSessionManagementScopesPath, AccountSessionPath, InvitationPreparePath:
 		return false
 	default:
@@ -212,6 +213,12 @@ func (dispatcher *LoginDispatcher) Handle(response http.ResponseWriter, request 
 			return ErrInvalidLoginDispatcher
 		}
 		operation = "session_logout_all"
+		return dispatcher.management.Handle(response, request)
+	case AccountSessionStepUpStartPath:
+		if request.Method != http.MethodPost {
+			return ErrInvalidLoginDispatcher
+		}
+		operation = "session_step_up_start"
 		return dispatcher.management.Handle(response, request)
 	case LoginCallbackContinuePath:
 		switch request.Method {

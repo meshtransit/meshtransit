@@ -26,6 +26,25 @@ func NewAuthorizationRequest(
 	metadata Metadata,
 	secrets Secrets,
 ) (AuthorizationRequest, error) {
+	return buildAuthorizationRequest(route, metadata, secrets, false)
+}
+
+// NewStepUpAuthorizationRequest builds an interactive re-authentication redirect
+// requiring prompt=login and max_age=0 so the IdP cannot silently reuse SSO.
+func NewStepUpAuthorizationRequest(
+	route Route,
+	metadata Metadata,
+	secrets Secrets,
+) (AuthorizationRequest, error) {
+	return buildAuthorizationRequest(route, metadata, secrets, true)
+}
+
+func buildAuthorizationRequest(
+	route Route,
+	metadata Metadata,
+	secrets Secrets,
+	stepUp bool,
+) (AuthorizationRequest, error) {
 	if !route.IsValid() || !metadata.IsValid() || !secrets.IsValid() {
 		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
 	}
@@ -43,6 +62,16 @@ func NewAuthorizationRequest(
 	if err != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
 	}
+	query := authorizationQuery(route, secrets, stepUp)
+	endpoint.RawQuery = query.Encode()
+	request := AuthorizationRequest{location: endpoint.String()}
+	if !request.IsValid() || request.IsStepUp() != stepUp {
+		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
+	}
+	return request, nil
+}
+
+func authorizationQuery(route Route, secrets Secrets, stepUp bool) url.Values {
 	query := url.Values{}
 	query.Set("client_id", route.oidcClientID)
 	if route.connectorID != "" {
@@ -56,16 +85,30 @@ func NewAuthorizationRequest(
 	query.Set("response_type", "code")
 	query.Set("scope", strings.Join(route.scopes, " "))
 	query.Set("state", secrets.state.Encoded())
-	endpoint.RawQuery = query.Encode()
-	request := AuthorizationRequest{location: endpoint.String()}
-	if !request.IsValid() {
-		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
+	if stepUp {
+		query.Set("prompt", "login")
+		query.Set("max_age", "0")
 	}
-	return request, nil
+	return query
 }
 
 // Location returns the secret-bearing browser redirect. Callers must never log it.
 func (request AuthorizationRequest) Location() string { return request.location }
+
+// IsStepUp reports whether the request is a valid forced re-authentication redirect
+// carrying the exact prompt=login and max_age=0 pair.
+func (request AuthorizationRequest) IsStepUp() bool {
+	if !request.IsValid() {
+		return false
+	}
+	parsed, err := url.Parse(request.location)
+	if err != nil {
+		return false
+	}
+	query := parsed.Query()
+	return len(query["prompt"]) == 1 && query.Get("prompt") == "login" &&
+		len(query["max_age"]) == 1 && query.Get("max_age") == "0"
+}
 
 // IsValid reports whether the request is a bounded HTTPS redirect.
 func (request AuthorizationRequest) IsValid() bool {
@@ -83,18 +126,34 @@ func (request AuthorizationRequest) IsValid() bool {
 			return false
 		}
 	}
-	expectedFields := 9
-	connectorBound := false
-	if values := query["connector_id"]; len(values) > 0 {
-		if len(values) != 1 || !validRouteID(values[0]) {
-			return false
-		}
-		connectorBound = true
-		expectedFields++
+	expectedFields, connectorBound, ok := optionalAuthorizationQueryFields(query)
+	if !ok {
+		return false
 	}
 	federatedScope := slices.Contains(strings.Split(query.Get("scope"), " "), "federated:id")
 	return connectorBound == federatedScope && len(query) == expectedFields && query.Get("code_challenge_method") == "S256" &&
 		query.Get("response_mode") == "query" && query.Get("response_type") == "code"
+}
+
+func optionalAuthorizationQueryFields(query url.Values) (int, bool, bool) {
+	expectedFields := 9
+	connectorBound := false
+	if values := query["connector_id"]; len(values) > 0 {
+		if len(values) != 1 || !validRouteID(values[0]) {
+			return 0, false, false
+		}
+		connectorBound = true
+		expectedFields++
+	}
+	promptValues, maxAgeValues := query["prompt"], query["max_age"]
+	if len(promptValues) > 0 || len(maxAgeValues) > 0 {
+		if len(promptValues) != 1 || promptValues[0] != "login" ||
+			len(maxAgeValues) != 1 || maxAgeValues[0] != "0" {
+			return 0, false, false
+		}
+		expectedFields += 2
+	}
+	return expectedFields, connectorBound, true
 }
 
 // String prevents accidental redirect disclosure.

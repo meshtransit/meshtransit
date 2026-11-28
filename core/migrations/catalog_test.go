@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 323 {
-		t.Fatalf("len(Catalog()) = %d, want 323", len(catalog))
+	if len(catalog) != 324 {
+		t.Fatalf("len(Catalog()) = %d, want 324", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 323 {
-		t.Fatalf("LatestVersion() = %d, want 323", LatestVersion())
+	if LatestVersion() != 324 {
+		t.Fatalf("LatestVersion() = %d, want 324", LatestVersion())
 	}
 }
 
@@ -9522,5 +9522,45 @@ func TestMigration323AuditActorCredentialColumns(t *testing.T) {
 	}
 	if strings.Contains(sql323, "TO mesh_runtime") {
 		t.Error("schema 323 must not grant new privileges to mesh_runtime")
+	}
+}
+
+// Schema 324 (V1-80 A4) adds single-use step_up_grant, OIDC step-up lifecycle
+// functions and create_api_key_v2 (mesh_api_rights only), and extends worker
+// abandoned-browser expiry (list, expire, append evidence) to step_up rows.
+func TestMigration324APIKeyStepUpReauth(t *testing.T) {
+	t.Parallel()
+	sql324 := migrationVersion(t, 324).SQL
+	for _, want := range []string{
+		"CREATE TABLE mesh.step_up_grant",
+		"step_up_grant_session_auth_time_unique",
+		"ALTER TABLE mesh.step_up_grant FORCE ROW LEVEL SECURITY",
+		"REVOKE ALL ON SEQUENCE mesh.step_up_grant_id_seq",
+		"pg_catalog.sha256(",
+		"mesh_ops.step_up_grant_guard",
+		"mesh_audit.capture_authority_mutation('step_up_grant', 'public_id')",
+		"CREATE FUNCTION mesh_ops.create_step_up_auth_transaction_v1",
+		"CREATE FUNCTION mesh_ops.load_oidc_step_up_pending_v1",
+		"CREATE FUNCTION mesh_ops.claim_oidc_step_up_v1",
+		"CREATE FUNCTION mesh_ops.fail_oidc_step_up_v1",
+		"CREATE FUNCTION mesh_ops.complete_oidc_step_up_v1",
+		"CREATE FUNCTION mesh_ops.create_api_key_v2",
+		"CREATE OR REPLACE FUNCTION mesh_ops.list_due_oidc_browser_v1",
+		"CREATE OR REPLACE FUNCTION mesh_ops.expire_oidc_browser_v1",
+		"CREATE OR REPLACE FUNCTION mesh_ops.append_oidc_expiry_evidence_v1",
+		"GREATEST(v_grant_now, v_grant.issued_at)",
+	} {
+		if !strings.Contains(sql324, want) {
+			t.Errorf("schema 324 lacks %q", want)
+		}
+	}
+	if strings.Contains(sql324, "LOCK TABLE") {
+		t.Error("schema 324 must never acquire table-level locks")
+	}
+	if strings.Contains(sql324, "TO mesh_runtime;") {
+		t.Error("schema 324 must grant to mesh_api_rights group role, never mesh_runtime login")
+	}
+	if got := strings.Count(sql324, "TO mesh_api_rights;"); got != 6 {
+		t.Errorf("schema 324 grants TO mesh_api_rights %d times, want 6", got)
 	}
 }

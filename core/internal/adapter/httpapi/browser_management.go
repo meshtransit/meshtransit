@@ -21,6 +21,7 @@ import (
 
 	"meshtransit.net/core/internal/domain/deployment"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
+	"meshtransit.net/core/internal/domain/identity/oidcauth"
 	"meshtransit.net/core/internal/domain/identity/sessioncontext"
 	"meshtransit.net/core/internal/domain/network"
 	"meshtransit.net/core/internal/domain/publicid"
@@ -73,11 +74,14 @@ type BrowserManagementOptions struct {
 	// EnforcementHistory is optional; without it the evidence route is not served.
 	EnforcementHistory SessionEnforcementHistory
 	Capabilities       SessionDeploymentCapabilities
-	DeploymentID       deployment.ID
-	Origin             string
-	Key                BrowserLoginKey
-	Clock              accountsession.Clock
-	ProofLifetime      time.Duration
+	// StepUpStarter and StepUpRoute are optional; when set, POST /auth/v1/session/step-up/start is served.
+	StepUpStarter BrowserStepUpStarter
+	StepUpRoute   oidcauth.Route
+	DeploymentID  deployment.ID
+	Origin        string
+	Key           BrowserLoginKey
+	Clock         accountsession.Clock
+	ProofLifetime time.Duration
 	// ServerTiming adds a Server-Timing header with the database, Redis and
 	// total time of each answer (MESHTRANSIT_SERVER_TIMING, TD-CON-48).
 	ServerTiming bool
@@ -96,6 +100,8 @@ type BrowserManagement struct {
 	// enforcementHistory reads recorded enforcement evidence (R1-69).
 	enforcementHistory SessionEnforcementHistory
 	capabilities       SessionDeploymentCapabilities
+	stepUpStarter      BrowserStepUpStarter
+	stepUpRoute        oidcauth.Route
 	deploymentID       deployment.ID
 	origin, host       string
 	keyID              string
@@ -167,6 +173,7 @@ func NewBrowserManagement(options BrowserManagementOptions) (*BrowserManagement,
 		scopes: options.Scopes, inventory: options.Inventory,
 		distribution: options.Distribution, history: options.AccessGraphHistory,
 		enforcementHistory: options.EnforcementHistory, capabilities: options.Capabilities,
+		stepUpStarter: options.StepUpStarter, stepUpRoute: options.StepUpRoute,
 		deploymentID: options.DeploymentID,
 		origin:       options.Origin, host: origin.Host, keyID: options.Key.ID, clock: options.Clock,
 		lifetime: options.ProofLifetime, entropy: rand.Reader, telemetry: NewBrowserManagementTelemetry(),
@@ -288,8 +295,10 @@ func (browser *BrowserManagement) Handle(response http.ResponseWriter, request *
 	prepare := request.URL.Path == AccountSessionCSRFPreparePath
 	logoutAll := request.URL.Path == AccountSessionLogoutAllPath
 	logout := request.URL.Path == AccountSessionLogoutPath || logoutAll
-	// Preparing and ending sessions are POSTs only; ending needs a proof.
-	if (prepare || logout) && request.Method != http.MethodPost {
+	stepUpStart := request.URL.Path == AccountSessionStepUpStartPath &&
+		!nilContinuationDependency(browser.stepUpStarter) && browser.stepUpRoute.IsValid()
+	// Preparing, step-up start and ending sessions are POSTs only; mutations need a proof.
+	if (prepare || logout || request.URL.Path == AccountSessionStepUpStartPath) && request.Method != http.MethodPost {
 		return ErrBrowserManagementRefused
 	}
 	managementScopes := request.URL.Path == AccountSessionManagementScopesPath && request.Method == http.MethodGet
@@ -326,7 +335,7 @@ func (browser *BrowserManagement) Handle(response http.ResponseWriter, request *
 		isInvitationOperation(request) || isKubernetesClusterOperation(request) ||
 		isPolicyKubernetesAccessRead(request)
 	resourceSharing, _ := browserResourceSharingOperation(request)
-	if !prepare && !logout && !managementScopes && !sessionRead && !inventoryRead && !deviceRead && !distributionRead && !historyRead &&
+	if !prepare && !logout && !stepUpStart && !managementScopes && !sessionRead && !inventoryRead && !deviceRead && !distributionRead && !historyRead &&
 		!enforcementRead &&
 		!deploymentCapabilities && !device && !policy && !simulation &&
 		!approval && !accessGraph && !accessGraphList && !policyRead && !workspaceRename && !workspaceRoles && !resourceSharing {
@@ -387,6 +396,10 @@ func (browser *BrowserManagement) Handle(response http.ResponseWriter, request *
 		if err := browser.endSession(ctx, candidate, request, admission, logoutAll); err != nil {
 			return err
 		}
+	} else if stepUpStart {
+		if err := browser.startStepUp(ctx, candidate, request, admission); err != nil {
+			return err
+		}
 	} else if managementScopes {
 		if err := browser.readManagementScopes(ctx, candidate, request, admission); err != nil {
 			return err
@@ -439,6 +452,8 @@ func (browser *BrowserManagement) Handle(response http.ResponseWriter, request *
 	validCandidateHeader := pristineBrowserManagementResponse(candidate.header)
 	if logoutCompleted {
 		validCandidateHeader = validBrowserLogoutResponse(candidate.header)
+	} else if stepUpStart && candidate.status == http.StatusOK {
+		validCandidateHeader = validBrowserStepUpStartResponse(candidate.header)
 	}
 	if !validCandidateHeader || !boundedLoginHeaders(candidate.header) {
 		return ErrInvalidBrowserManagement

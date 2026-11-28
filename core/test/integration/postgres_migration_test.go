@@ -528,6 +528,12 @@ func TestPostgreSQLMigrations(t *testing.T) {
 	assertPostgreSQLConnectionLogs(ctx, t, adminConnection, runtimePool, migrationConfig)
 	assertPostgreSQLEnrollmentKeys(ctx, t, adminConnection, runtimePool)
 	assertPostgreSQLAPIKeyRuntime(ctx, t, adminConnection, runtimePool)
+	stepUpAPIConn := openIntegrationPostgreSQLConnection(
+		ctx, t, postgresConfig.Address, postgresConfig.Database,
+		runtimePostgreSQL.User, runtimePostgreSQL.PasswordFile,
+		postgresConfig.CAFile, processConfig.Dependencies.CheckTimeout,
+	)
+	assertPostgreSQLAPIKeyStepUp(ctx, t, adminConnection, stepUpAPIConn, runtimePool, workerPool)
 	assertPostgreSQLSingleUseEnrollmentKey(ctx, t, adminConnection, runtimePool)
 	assertPostgreSQLKubernetesClusters(ctx, t, adminConnection, runtimeConnection, runtimePool, workerPool,
 		workerConnection)

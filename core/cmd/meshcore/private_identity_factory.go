@@ -164,6 +164,10 @@ func composePrivateIdentityFactory(
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
+	stepUpStore, err := postgresadapter.NewStepUpTransactionStore(dependencies.Runtime, authOptions)
+	if err != nil {
+		return nil, errInvalidPrivateIdentityComposition
+	}
 	authority, err := postgresadapter.NewAccountSessionStore(dependencies.Runtime, postgresadapter.AccountSessionOptions{
 		StatementTimeout: managementOptions.StatementTimeout, IdleTimeout: managementOptions.IdleTimeout,
 	})
@@ -552,6 +556,7 @@ func composePrivateIdentityFactory(
 	owner.identity, err = composePrivateIdentity(ctx, keys, application, privateIdentityPorts{
 		Admission: transactions, Metadata: owner.discovery, Creations: transactions, Committed: transactions,
 		CreationClock: transactions, Pending: transactions, Claims: transactions, Failures: transactions, Issues: transactions,
+		StepUp:   stepUpStore,
 		Provider: owner.provider, Subjects: transactions, SessionAuthority: authority, SessionRevocations: logoutStore,
 		SessionLogoutAll: logoutAllStore,
 		SessionScopes:    managementScopes, DeviceInventory: deviceInventory, DeviceDistribution: deviceDistribution,

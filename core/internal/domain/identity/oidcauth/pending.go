@@ -242,6 +242,7 @@ func (pending Pending) IsValid() bool {
 		pending.stateDigest.IsValid() && pending.nonceDigest.IsValid() &&
 		pending.stateDigest != pending.nonceDigest && pending.verifierCiphertext.IsValid() &&
 		pending.mutationIDs.IsValid() && pending.authorizationRequest.IsValid() &&
+		!pending.authorizationRequest.IsStepUp() &&
 		pending.semanticHash != ([sha256.Size]byte{}) && !invalidLifetime && !idsAliasTransaction &&
 		hashPending(pending) == pending.semanticHash
 }

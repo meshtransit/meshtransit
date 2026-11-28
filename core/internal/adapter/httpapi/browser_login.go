@@ -46,6 +46,8 @@ type BrowserLoginOptions struct {
 	Admission                                  LoginRouteAdmission
 	Starter                                    BrowserLoginStarter
 	Callback                                   BrowserLoginCompleter
+	StepUp                                     BrowserStepUpCompleter
+	StepUpSessions                             AccountSessionAuthenticator
 	RateLimitSubjects                          RateLimitSubjectDigester
 	RateLimiter                                ManagementRateLimiter
 	SourceRateLimit, StateRateLimit            ratelimit.Policy
@@ -143,6 +145,7 @@ func NewBrowserLogin(options BrowserLoginOptions) (*BrowserLogin, error) {
 	}
 	completion, err := NewLoginCompletion(LoginCompletionOptions{
 		Admission: gate, Callback: options.Callback,
+		StepUp: options.StepUp, StepUpSessions: options.StepUpSessions,
 		ReturnRouteID: options.Route.ReturnRouteID(), ReturnPath: options.ReturnPath,
 		Observer: completionMetrics, RequestTimeout: options.CompletionTimeout, MaxConcurrent: options.MaxConcurrent,
 	})

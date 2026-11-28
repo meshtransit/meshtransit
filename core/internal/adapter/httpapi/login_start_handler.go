@@ -243,7 +243,7 @@ func (handler *LoginStartHandler) ServeHTTP(response http.ResponseWriter, reques
 	if request.URL.Path == LoginPreparePath {
 		body, cookies, err = handler.prepareResponse()
 	} else {
-		body, cookies, err = handler.startResponse(ctx)
+		body, cookies, err = handler.startResponse(ctx, request.Header)
 	}
 	if err != nil || ctx.Err() != nil {
 		if err := writeLoginError(response, http.StatusServiceUnavailable); err != nil {
@@ -393,7 +393,7 @@ func (handler *LoginStartHandler) prepareResponse() ([]byte, []*http.Cookie, err
 	return body, []*http.Cookie{cookie}, err
 }
 
-func (handler *LoginStartHandler) startResponse(ctx context.Context) ([]byte, []*http.Cookie, error) {
+func (handler *LoginStartHandler) startResponse(ctx context.Context, headers http.Header) ([]byte, []*http.Cookie, error) {
 	result, err := handler.options.Starter.Start(ctx, handler.options.Initiation.Route())
 	if err != nil || ctx.Err() != nil || !result.IsValid() {
 		return nil, nil, ErrInvalidLoginHTTP
@@ -409,7 +409,11 @@ func (handler *LoginStartHandler) startResponse(ctx context.Context) ([]byte, []
 	body, err := json.Marshal(struct {
 		URL string `json:"authorization_url"`
 	}{URL: location})
-	return body, []*http.Cookie{cookie, oidc.ExpiredLoginInitiationCookie()}, err
+	cookies := []*http.Cookie{cookie, oidc.ExpiredLoginInitiationCookie()}
+	if present, stepUpErr := oidc.ReadStepUpCookie(headers); present || stepUpErr != nil {
+		cookies = append(cookies, oidc.ExpiredStepUpCookie())
+	}
+	return body, cookies, err
 }
 
 func loginAuthorizationMatchesRoute(location string, route oidcauth.Route) bool {

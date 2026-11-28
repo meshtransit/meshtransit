@@ -65,6 +65,7 @@ type privateIdentityPorts struct {
 	Claims              oidcauth.ClaimTransactions
 	Failures            oidcauth.FailureTransactions
 	Issues              oidcauth.IssueTransactions
+	StepUp              oidcauth.StepUpStore
 	Provider            oidcauth.TokenAuthenticator
 	Subjects            oidcauth.LoginSubjectResolver
 	SessionAuthority    accountsession.Resolver
@@ -227,12 +228,17 @@ func composePrivateIdentity(
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
+	stepUpStarter, stepUpCompleter, err := composeStepUpServices(keys, options, ports)
+	if err != nil {
+		return nil, errInvalidPrivateIdentityComposition
+	}
 	profile := options.Browser
 	login, err := httpapi.NewBrowserLogin(httpapi.BrowserLoginOptions{
 		Route: options.Route, Origin: options.Origin, ReturnPath: options.ReturnPath,
 		InitiationKey: keys.initiation, CaptureKey: keys.capture, ContinuationKey: keys.continuation,
 		IntentLifetime: profile.IntentLifetime, CaptureLifetime: profile.CaptureLifetime,
 		ContinuationLifetime: profile.ContinuationLifetime, Admission: ports.Admission, Starter: start, Callback: callback,
+		StepUp: stepUpCompleter, StepUpSessions: sessions,
 		RateLimitSubjects: keys.rateLimit, RateLimiter: ports.RateLimiter,
 		SourceRateLimit: profile.SourceRateLimit, StateRateLimit: profile.StateRateLimit,
 		TrustedProxyPrefixes: profile.TrustedProxyPrefixes, Clock: ports.Clock,
@@ -310,6 +316,8 @@ func composePrivateIdentity(
 		Distribution: ports.DeviceDistribution, AccessGraphHistory: ports.AccessGraphHistory,
 		EnforcementHistory: ports.EnforcementHistory,
 		Capabilities:       ports.SessionCapabilities,
+		StepUpStarter:      stepUpStarter,
+		StepUpRoute:        options.Route,
 		DeploymentID:       options.Route.DeploymentID(), Origin: options.Origin,
 		Key: keys.csrf, Clock: ports.Clock, ProofLifetime: managementOptions.ProofLifetime,
 		ServerTiming: managementOptions.ServerTiming,
@@ -355,6 +363,39 @@ func composePrivateIdentity(
 		start: start, callback: callback, sessions: sessions, logout: logout,
 		login: login, dispatcher: dispatcher, loginDocument: loginDocument, management: management, metrics: registry,
 	}, nil
+}
+
+func composeStepUpServices(
+	keys *privateIdentityKeys,
+	options privateIdentityOptions,
+	ports privateIdentityPorts,
+) (*oidcauth.StepUpStartService, *oidcauth.StepUpCallbackService, error) {
+	if ports.StepUp == nil {
+		return nil, nil, nil
+	}
+	lifetime := min(options.Start.PendingLifetime, oidcauth.MaximumStepUpLifetime)
+	starter, err := oidcauth.NewStepUpStartService(oidcauth.StepUpStartOptions{
+		RequestTimeout: options.Start.RequestTimeout, PendingLifetime: lifetime,
+	}, oidcauth.StepUpStartDependencies{
+		Metadata: ports.Metadata, Store: ports.StepUp, IDs: ports.StartIDs,
+		Secrets: ports.Secrets, CreationClock: ports.CreationClock, Clock: ports.Clock,
+		DigestKey: keys.transaction, VerifierCipher: keys.verifier,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	completer, err := oidcauth.NewStepUpCallbackService(oidcauth.StepUpCallbackOptions{
+		RequestTimeout: options.Callback.RequestTimeout,
+		FailureTimeout: options.Callback.FailureTimeout,
+		MaxConcurrent:  options.Callback.MaxConcurrent,
+	}, oidcauth.StepUpCallbackDependencies{
+		Store: ports.StepUp, Provider: ports.Provider, DigestKey: keys.transaction,
+		VerifierCipher: keys.verifier, SubjectKeys: keys.subjects, Clock: ports.Clock,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return starter, completer, nil
 }
 
 func completePrivateIdentityKeys(keys *privateIdentityKeys) bool {

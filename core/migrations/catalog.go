@@ -747,6 +747,8 @@ func Catalog() []Migration {
 			apiKeyTablesAndOperationsSQL),
 		newMigration(323, "Audit event actor credential columns from transaction context",
 			auditEventActorCredentialSQL),
+		newMigration(324, "Step-up re-authentication grants and API key creation v2",
+			apiKeyStepUpReauthSQL),
 	}
 }
 
@@ -1495,3 +1497,6 @@ var apiKeyTablesAndOperationsSQL string
 
 //go:embed 000323_audit_event_actor_credential.up.sql
 var auditEventActorCredentialSQL string
+
+//go:embed 000324_api_key_step_up_reauth.up.sql
+var apiKeyStepUpReauthSQL string
