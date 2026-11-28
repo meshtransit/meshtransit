@@ -225,15 +225,11 @@ func consoleManagementOperation(item json.RawMessage, mutation bool) (json.RawMe
 	if err != nil {
 		return nil, ErrInvalidManagementProfile
 	}
-	var security []map[string][]string
-	if err := json.Unmarshal(operation["security"], &security); err != nil || len(security) != 1 ||
-		len(security[0]) != 1 {
+	if !bearerOperationSecurity(operation) {
 		return nil, ErrInvalidManagementProfile
 	}
-	scopes, present := security[0]["accountSessionBearer"]
-	if !present || scopes == nil || len(scopes) != 0 {
-		return nil, ErrInvalidManagementProfile
-	}
+	// The Console's copy takes the cookie only: never an API key.
+	delete(operation, apiKeyExtensionName)
 	var parameters []json.RawMessage
 	if err := json.Unmarshal(operation["parameters"], &parameters); err != nil || len(parameters) == 0 {
 		return nil, ErrInvalidManagementProfile
@@ -343,17 +339,45 @@ func managementObject(body []byte) (map[string]json.RawMessage, error) {
 	return object, nil
 }
 
+// managementBearerScheme accepts the bearer document's schemes: the Account
+// Session bearer, and the personal API key bearer beside it.
 func managementBearerScheme(body json.RawMessage) bool {
 	schemes, err := managementObject(body)
-	if err != nil || len(schemes) != 1 {
+	if err != nil || len(schemes) < 1 || len(schemes) > 2 {
 		return false
 	}
-	var scheme struct {
-		Type   string `json:"type"`
-		Scheme string `json:"scheme"`
+	for name, raw := range schemes {
+		var scheme struct {
+			Type   string `json:"type"`
+			Scheme string `json:"scheme"`
+		}
+		if (name != "accountSessionBearer" && name != apiKeyBearerScheme) ||
+			json.Unmarshal(raw, &scheme) != nil || scheme.Type != "http" || scheme.Scheme != "bearer" {
+			return false
+		}
 	}
-	if err := json.Unmarshal(schemes["accountSessionBearer"], &scheme); err != nil {
+	_, hasSession := schemes["accountSessionBearer"]
+	return hasSession
+}
+
+// bearerOperationSecurity checks one bearer operation's security: the
+// Account Session alone, or, exactly when it is marked
+// "x-meshtransit-api-key": true, the Account Session or an API key.
+func bearerOperationSecurity(operation map[string]json.RawMessage) bool {
+	var security []map[string][]string
+	if json.Unmarshal(operation["security"], &security) != nil || len(security) < 1 || len(security) > 2 {
 		return false
 	}
-	return scheme.Type == "http" && scheme.Scheme == "bearer"
+	marked, err := apiKeyMarked(operation)
+	if err != nil || marked != (len(security) == 2) {
+		return false
+	}
+	names := []string{"accountSessionBearer", apiKeyBearerScheme}
+	for index, requirement := range security {
+		scopes, present := requirement[names[index]]
+		if len(requirement) != 1 || !present || scopes == nil || len(scopes) != 0 {
+			return false
+		}
+	}
+	return true
 }

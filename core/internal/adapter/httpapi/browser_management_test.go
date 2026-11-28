@@ -45,6 +45,7 @@ type browserManagementFixture struct {
 	logoutAll                                       int
 	logoutAllErr                                    error
 	enrollmentKeys                                  *enrollmentKeyStub
+	apiKeys                                         *apiKeyManagerStub
 	kubernetesClusters                              *kubernetesClusterStub
 }
 
@@ -1251,6 +1252,8 @@ func browserManagementTestOptions(t *testing.T) (BrowserManagementOptions, *brow
 	}
 	fixture.enrollmentKeys = &enrollmentKeyStub{}
 	options.EnrollmentKeys = fixture.enrollmentKeys
+	fixture.apiKeys = &apiKeyManagerStub{}
+	options.APIKeyManagement = fixture.apiKeys
 	fixture.kubernetesClusters = &kubernetesClusterStub{}
 	options.KubernetesClusters = fixture.kubernetesClusters
 	handler, err := NewManagementHandler(options)

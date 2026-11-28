@@ -347,6 +347,9 @@ type ManagementHandlerOptions struct {
 	// EnrollmentKeys issues, lists and revokes enrollment keys; nil reports
 	// them unavailable.
 	EnrollmentKeys EnrollmentKeyManager
+	// APIKeyManagement creates (Console only), lists, reads and revokes
+	// personal API keys; nil reports 503.
+	APIKeyManagement APIKeyManager
 	// Invitations invite people by email; nil answers 503.
 	Invitations               InvitationManager
 	PolicyApprovals           PolicyApprovalWorkflow
@@ -429,6 +432,7 @@ type ManagementHandler struct {
 	memberLifecycle           MemberLifecycleManager
 	networkMembers            NetworkMemberManager
 	enrollmentKeys            EnrollmentKeyManager
+	apiKeyManager             APIKeyManager
 	invitations               InvitationManager
 	policyApprovals           PolicyApprovalWorkflow
 	policyApprovalCatalog     PolicyApprovalCatalog
@@ -547,6 +551,7 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 		memberLifecycle:           options.MemberLifecycle,
 		networkMembers:            options.NetworkMembers,
 		enrollmentKeys:            options.EnrollmentKeys,
+		apiKeyManager:             options.APIKeyManagement,
 		invitations:               options.Invitations,
 		policyApprovals:           options.PolicyApprovals,
 		policyApprovalCatalog:     options.PolicyApprovalCatalog,
@@ -674,6 +679,7 @@ func (handler *ManagementHandler) serveHTTP(
 	memberLifecyclePathValue, memberLifecycleMatched := parseMemberLifecyclePath(request)
 	networkMemberPathValue, networkMemberMatched := parseNetworkMemberPath(request)
 	enrollmentKeyPathValue, enrollmentKeyMatched := parseEnrollmentKeyPath(request)
+	apiKeyPathValue, apiKeyMatched := parseAPIKeyPath(request)
 	invitationPathValue, invitationMatched := parseInvitationPath(request)
 	if !deviceMatched && !policyMatched && !policySimulationMatched && !policyApprovalMatched &&
 		!accessGraphMatched && !accessGraphListMatched && !resourceMatched && !sharingMatched && !policyReadMatched && !policyKubernetesAccessMatched && !workspaceRenameMatched &&
@@ -682,7 +688,7 @@ func (handler *ManagementHandler) serveHTTP(
 		!auditExportMatched && !guardrailMatched && !interchangeMatched && !connectionLogMatched && !deviceGroupMatched && !siteMatched && !exitPoolMatched &&
 		!kubernetesMatched && !dnsZoneMatched && !identityCatalogMatched &&
 		!deviceLifecycleMatched && !memberLifecycleMatched && !networkMemberMatched && !invitationMatched &&
-		!enrollmentKeyMatched {
+		!enrollmentKeyMatched && !apiKeyMatched {
 		resultCode = "not_found"
 		writeManagementError(request.Context(), handler.logger, response, correlationID, managementError{
 			Status: http.StatusNotFound, Code: resultCode,
@@ -744,6 +750,8 @@ func (handler *ManagementHandler) serveHTTP(
 		operation = networkMemberPathValue.operation()
 	} else if enrollmentKeyMatched {
 		operation = enrollmentKeyPathValue.operation()
+	} else if apiKeyMatched {
+		operation = apiKeyPathValue.operation(request.Method)
 	} else if invitationMatched {
 		operation = invitationPathValue.operation()
 	} else if deviceMatched {
@@ -815,6 +823,8 @@ func (handler *ManagementHandler) serveHTTP(
 		allowedMethod = networkMemberPathValue.methods.allowedMethod(request.Method)
 	} else if enrollmentKeyMatched {
 		allowedMethod = enrollmentKeyPathValue.methods.allowedMethod(request.Method)
+	} else if apiKeyMatched {
+		allowedMethod = apiKeyPathValue.methods.allowedMethod(request.Method)
 	} else if invitationMatched {
 		allowedMethod = invitationPathValue.methods.allowedMethod(request.Method)
 	} else if deviceLifecycleMatched {
@@ -859,6 +869,8 @@ func (handler *ManagementHandler) serveHTTP(
 			response.Header().Set("Allow", connectionLogPathValue.methods.header())
 		} else if enrollmentKeyMatched {
 			response.Header().Set("Allow", enrollmentKeyPathValue.methods.header())
+		} else if apiKeyMatched {
+			response.Header().Set("Allow", apiKeyPathValue.methods.header())
 		} else if invitationMatched {
 			response.Header().Set("Allow", invitationPathValue.methods.header())
 		} else if networkMemberMatched {
@@ -1044,6 +1056,11 @@ func (handler *ManagementHandler) serveHTTP(
 	if enrollmentKeyMatched {
 		resultCode = handler.handleEnrollmentKeys(ctx, response, request, correlationID, enrollmentKeyPathValue,
 			session)
+		return
+	}
+	if apiKeyMatched {
+		resultCode = handler.handleAPIKeys(ctx, response, request, correlationID, apiKeyPathValue, session,
+			browser != nil)
 		return
 	}
 	if policyMatched {

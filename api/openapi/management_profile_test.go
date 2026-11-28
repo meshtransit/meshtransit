@@ -81,7 +81,9 @@ func TestManagementDocumentConsoleUsesOneResourceContract(t *testing.T) {
 	for _, item := range paths {
 		operations += len(item.(map[string]any))
 	}
-	if len(basePaths) != 70 || operations != 127 {
+	// V1-80 A5b: 4 API key paths (5 bearer operations, also moved onto the
+	// cookie) and 2 cookie-only ones, creating a key and starting a step-up.
+	if len(basePaths) != 74 || operations != 134 {
 		t.Fatal("private profile introduced another product resource API", len(basePaths), operations)
 	}
 	for path, raw := range paths {
@@ -563,5 +565,25 @@ func TestManagementDocumentConsoleWorkspaceRolesAreCookieScoped(t *testing.T) {
 		if operation["operationId"] != test.operationID || !reflect.DeepEqual(operation["security"], []any{security}) {
 			t.Fatal("role operation identity or credential drift", test.path)
 		}
+	}
+}
+
+// The Console's document takes the cookie only: no API key scheme and no
+// API key mark reach it, though the bearer document carries both.
+func TestManagementDocumentConsoleNeverAcceptsAPIKeys(t *testing.T) {
+	t.Parallel()
+	bearer, err := openapi.ManagementDocument(openapi.ManagementProfileBearerV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bearer), `"apiKeyBearer"`) || !strings.Contains(string(bearer), `"x-meshtransit-api-key"`) {
+		t.Fatal("baseline: the bearer document lacks the API key scheme or mark")
+	}
+	console, err := openapi.ManagementDocument(openapi.ManagementProfileConsoleCookiePrivateV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(console), "apiKeyBearer") || strings.Contains(string(console), "x-meshtransit-api-key") {
+		t.Fatal("the Console document accepts API keys")
 	}
 }

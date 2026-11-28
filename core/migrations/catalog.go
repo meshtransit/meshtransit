@@ -751,6 +751,8 @@ func Catalog() []Migration {
 			apiKeyStepUpReauthSQL),
 		newMigration(325, "First operations open to API keys: Network summaries, audit credentials, replayed creation",
 			apiKeyFirstOperationsSQL),
+		newMigration(326, "The API key creation replay read enters its Workspace scope",
+			apiKeyReplayReadScopeSQL),
 	}
 }
 
@@ -1505,3 +1507,6 @@ var apiKeyStepUpReauthSQL string
 
 //go:embed 000325_api_key_first_operations.up.sql
 var apiKeyFirstOperationsSQL string
+
+//go:embed 000326_api_key_replay_read_scope.up.sql
+var apiKeyReplayReadScopeSQL string

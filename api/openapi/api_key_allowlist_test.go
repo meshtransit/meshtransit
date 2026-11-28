@@ -3,6 +3,7 @@ package openapi_test
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"meshtransit.net/api/openapi"
@@ -22,6 +23,8 @@ func TestAPIKeyAllowedOperationsFromCompiledContract(t *testing.T) {
 	}
 }
 
+const either = `[{"accountSessionBearer": []}, {"apiKeyBearer": []}]`
+
 func TestAPIKeyAllowedOperationsFromDocument(t *testing.T) {
 	t.Parallel()
 
@@ -29,11 +32,11 @@ func TestAPIKeyAllowedOperationsFromDocument(t *testing.T) {
 	  "openapi": "3.1.0",
 	  "paths": {
 	    "/api/v1/workspaces/{workspace_id}/networks/{network_id}/enrollment-keys": {
-	      "get":  {"operationId": "listEnrollmentKeys", "x-meshtransit-api-key": true},
+	      "get":  {"operationId": "listEnrollmentKeys", "x-meshtransit-api-key": true, "security": ` + either + `},
 	      "post": {"operationId": "createEnrollmentKey", "x-meshtransit-api-key": false}
 	    },
 	    "/api/v1/workspaces/{workspace_id}/networks/{network_id}/policy": {
-	      "get":  {"operationId": "getActivePolicy", "x-meshtransit-api-key": true}
+	      "get":  {"operationId": "getActivePolicy", "x-meshtransit-api-key": true, "security": ` + either + `}
 	    },
 	    "/api/v1/workspaces": {
 	      "post": {"operationId": "createWorkspace"}
@@ -86,5 +89,38 @@ func TestAPIKeyAllowedOperationsRejectsUnsafeDocuments(t *testing.T) {
 	}`
 	if _, err := openapi.APIKeyAllowedOperationsFromDocument([]byte(nullFlagDoc)); !errors.Is(err, openapi.ErrInvalidManagementProfile) {
 		t.Fatalf("null extension err = %v, want ErrInvalidManagementProfile", err)
+	}
+}
+
+// The flag and the API key bearer travel together: a marked operation that
+// does not name the scheme, or a scheme on an unmarked one, is drift.
+func TestAPIKeyAllowlistRequiresFlagAndSchemeTogether(t *testing.T) {
+	t.Parallel()
+	for name, operation := range map[string]string{
+		"flag without scheme": `{"operationId": "op", "x-meshtransit-api-key": true, "security": [{"accountSessionBearer": []}]}`,
+		"scheme without flag": `{"operationId": "op", "security": ` + either + `}`,
+		"scheme, flag false":  `{"operationId": "op", "x-meshtransit-api-key": false, "security": ` + either + `}`,
+	} {
+		doc := `{"openapi": "3.1.0", "paths": {"/api/v1/workspaces/{workspace_id}/x": {"get": ` + operation + `}}}`
+		if _, err := openapi.APIKeyAllowedOperationsFromDocument([]byte(doc)); !errors.Is(err, openapi.ErrInvalidManagementProfile) {
+			t.Errorf("%s: error = %v, want ErrInvalidManagementProfile", name, err)
+		}
+	}
+}
+
+// The released contract opens exactly the operations reviewed for keys.
+func TestAPIKeyAllowlistOfTheCompiledContract(t *testing.T) {
+	t.Parallel()
+	ops, err := openapi.APIKeyAllowedOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(ops))
+	for _, op := range ops {
+		got = append(got, op.OperationID)
+	}
+	want := []string{"revokeAPIKey"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("operations open to API keys = %v, want %v", got, want)
 	}
 }

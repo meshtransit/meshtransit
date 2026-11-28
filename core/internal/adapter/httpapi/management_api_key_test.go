@@ -258,15 +258,33 @@ func TestManagementHandlerAPIKeyRouteCatalogExhaustive(t *testing.T) {
 	catalog := managementRouteCatalogEntries(ws, netID, itemID)
 	assertEveryServeHTTPRouteParserCovered(t, catalog)
 
+	compiled, err := defaultAPIKeyAllowlist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := 0
 	for _, entry := range catalog {
 		req := newManagementRequest(t, entry.method, entry.path, `{}`)
 		req.Header.Set("Authorization", "Bearer "+tok.Encoded())
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, req)
-		if resp.Code != http.StatusForbidden || !strings.Contains(resp.Body.String(), `"code":"api_key_not_allowed"`) {
+		refused := resp.Code == http.StatusForbidden && strings.Contains(resp.Body.String(), `"code":"api_key_not_allowed"`)
+		escaped := strings.SplitN(entry.path, "?", 2)[0]
+		if compiled.Allows(entry.method, escaped) {
+			// A marked operation passes admission; its own handler decides.
+			marked++
+			if refused {
+				t.Fatalf("marked route %s (%s %s) refused API keys", entry.parser, entry.method, entry.path)
+			}
+			continue
+		}
+		if !refused {
 			t.Fatalf("catalog route %s (%s %s): status=%d body=%s, want 403 api_key_not_allowed",
 				entry.parser, entry.method, entry.path, resp.Code, resp.Body.String())
 		}
+	}
+	if marked == 0 {
+		t.Fatal("no catalog route exercised a marked operation")
 	}
 }
 
@@ -292,6 +310,9 @@ func managementRouteCatalogEntries(ws, netID, id string) []routeCatalogEntry {
 		{parser: "parseResourceManagementPath", method: http.MethodGet, path: netBase + "/resources"},
 		{parser: "parseResourceSharingPath", method: http.MethodGet, path: netBase + "/share-offers"},
 		{parser: "parseWorkspaceRolePath", method: http.MethodGet, path: wsBase + "/members"},
+		{parser: "parseAPIKeyPath", method: http.MethodGet, path: wsBase + "/api-keys"},
+		{parser: "parseAPIKeyPath", method: http.MethodDelete, path: wsBase + "/api-keys/" + id},
+		{parser: "parseAPIKeyPath", method: http.MethodGet, path: wsBase + "/members/" + id + "/api-keys"},
 		{parser: "isWorkspaceCollectionPath", method: http.MethodPost, path: "/api/v1/workspaces"},
 		{parser: "parseNetworkCollectionPath", method: http.MethodPost, path: wsBase + "/networks"},
 		{parser: "sessionWorkspaceRoute", method: http.MethodGet, path: SessionWorkspacesPath},
@@ -373,6 +394,7 @@ type apiKeyTestHandlerConfig struct {
 	principalPol ratelimit.Policy
 	workspacePol ratelimit.Policy
 	revoke       func(context.Context, revocation.Command) (revocation.Result, error)
+	management   APIKeyManager
 }
 
 func buildAPIKeyTestHandler(t *testing.T, cfg apiKeyTestHandlerConfig) *ManagementHandler {
@@ -380,6 +402,7 @@ func buildAPIKeyTestHandler(t *testing.T, cfg apiKeyTestHandlerConfig) *Manageme
 	opts := validManagementHandlerOptions(t)
 	opts.APIKeys = cfg.apiKeys
 	opts.APIKeyAllowlist = cfg.allowlist
+	opts.APIKeyManagement = cfg.management
 	if cfg.logger != nil {
 		opts.Logger = cfg.logger
 	}

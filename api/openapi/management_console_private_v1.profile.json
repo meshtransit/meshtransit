@@ -2047,16 +2047,21 @@
     "getShareOffer",
     "getTrustContract",
     "getTrustContractServiceNames",
+    "listAPIKeys",
     "listAccessGraph",
     "listEnrollmentKeys",
+    "listMemberAPIKeys",
     "listPolicyApprovalRequests",
     "listResources",
     "listShareOffers",
     "publishPolicy",
+    "readAPIKey",
     "replaceTrustContractServiceNames",
     "requestPolicyApproval",
+    "revokeAPIKey",
     "revokeDevice",
     "revokeEnrollmentKey",
+    "revokeMemberAPIKey",
     "revokeTrustContract",
     "simulatePolicy",
     "useTrustContractServiceName"
@@ -24130,6 +24135,309 @@
           },
           "default": {
             "description": "Bounded generic authentication, request, rate-limit or availability failure. No Session, membership, role-binding or cross-scope evidence is disclosed."
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/api-keys": {
+      "post": {
+        "operationId": "createAPIKey",
+        "summary": "Create a personal API key",
+        "description": "Only from the Console, right after a step-up sign-in (POST /auth/v1/session/step-up/start with operation create_api_key) whose step_up_id this request spends. At most 20 live keys a person and 500 a Workspace; creations are rate-limited to a burst of 10, then one every 6 minutes. The token is shown once. A retry with the same step_up_id, name and lifetime gets the key without its token; anything else conflicts. Send no Idempotency-Key.",
+        "security": [
+          {
+            "accountSessionCookie": [],
+            "sessionCSRF": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConsoleOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/ConsoleSessionChannel"
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ConsoleSessionProof"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "step_up_id"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 7,
+                    "maximum": 365,
+                    "default": 90
+                  },
+                  "step_up_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The key and its token, shown once",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "key",
+                        "token"
+                      ],
+                      "properties": {
+                        "key": {
+                          "$ref": "#/components/schemas/APIKey"
+                        },
+                        "token": {
+                          "type": "string",
+                          "pattern": "^mtak1_[0-9A-Za-z]+_[0-9A-Za-z]+_[0-9A-Za-z]+$",
+                          "description": "The whole token, shown only in this answer"
+                        }
+                      }
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "This sign-in already created the key: its metadata, never the token",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "key"
+                      ],
+                      "properties": {
+                        "key": {
+                          "$ref": "#/components/schemas/APIKey"
+                        }
+                      }
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/auth/v1/session/step-up/start": {
+      "post": {
+        "operationId": "startConsoleStepUp",
+        "summary": "Start a step-up sign-in for one sensitive operation",
+        "description": "Sends the person to their identity provider again (prompt=login, max_age=0) for one operation in one Workspace. The returned step_up_id is spent by that operation once, within five minutes of the new sign-in.",
+        "security": [
+          {
+            "accountSessionCookie": [],
+            "sessionCSRF": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConsoleOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/ConsoleSessionChannel"
+          },
+          {
+            "$ref": "#/components/parameters/ConsoleSessionProof"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "operation",
+                  "workspace_id"
+                ],
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "create_api_key"
+                    ]
+                  },
+                  "workspace_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Where to send the browser",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "authorization_url",
+                        "step_up_id",
+                        "expires_at"
+                      ],
+                      "properties": {
+                        "authorization_url": {
+                          "type": "string",
+                          "format": "uri",
+                          "maxLength": 4096
+                        },
+                        "step_up_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         }
       }

@@ -10,6 +10,419 @@
     }
   ],
   "paths": {
+    "/api/v1/workspaces/{workspace_id}/api-keys": {
+      "get": {
+        "operationId": "listAPIKeys",
+        "summary": "List your API keys in a Workspace",
+        "description": "A person's own keys in this Workspace, newest first, 10 a page. API keys cannot call this.",
+        "security": [
+          {
+            "accountSessionBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceID"
+          },
+          {
+            "$ref": "#/components/parameters/PageToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your keys",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "keys",
+                        "next_page_token"
+                      ],
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "maxItems": 10,
+                          "items": {
+                            "$ref": "#/components/schemas/APIKey"
+                          }
+                        },
+                        "next_page_token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 512
+                        }
+                      }
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/api-keys/{key_id}": {
+      "get": {
+        "operationId": "readAPIKey",
+        "summary": "Read one of your API keys",
+        "description": "API keys cannot call this. Another person's key, and a key of another Workspace, are not found.",
+        "security": [
+          {
+            "accountSessionBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceID"
+          },
+          {
+            "$ref": "#/components/parameters/APIKeyID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The key",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/APIKey"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeAPIKey",
+        "summary": "Revoke one of your API keys",
+        "description": "Ends the key at once. A person revokes their own keys; an API key may revoke only itself, so a leaked key can be ended with itself. Revoking a key that has already ended answers it unchanged.",
+        "security": [
+          {
+            "accountSessionBearer": []
+          },
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "x-meshtransit-api-key": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceID"
+          },
+          {
+            "$ref": "#/components/parameters/APIKeyID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ended key",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/APIKey"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/members/{principal_id}/api-keys": {
+      "get": {
+        "operationId": "listMemberAPIKeys",
+        "summary": "List a member's API keys",
+        "description": "Requires member.manage within the delegation ceiling of every role the member holds; never the owner's or your own keys. API keys cannot call this.",
+        "security": [
+          {
+            "accountSessionBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceID"
+          },
+          {
+            "$ref": "#/components/parameters/MemberPrincipalID"
+          },
+          {
+            "$ref": "#/components/parameters/PageToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member's keys",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "keys",
+                        "next_page_token"
+                      ],
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "maxItems": 10,
+                          "items": {
+                            "$ref": "#/components/schemas/APIKey"
+                          }
+                        },
+                        "next_page_token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 512
+                        }
+                      }
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/members/{principal_id}/api-keys/{key_id}": {
+      "delete": {
+        "operationId": "revokeMemberAPIKey",
+        "summary": "Revoke a member's API key",
+        "description": "Requires member.manage within the delegation ceiling of every role the member holds; never the owner's or your own keys. API keys cannot call this. A key that has already ended answers 409 api_key_ended.",
+        "security": [
+          {
+            "accountSessionBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceID"
+          },
+          {
+            "$ref": "#/components/parameters/MemberPrincipalID"
+          },
+          {
+            "$ref": "#/components/parameters/APIKeyID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ended key",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "correlation_id"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/APIKey"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/networks/{network_id}/kubernetes-clusters/{cluster_id}/operation-exports": {
       "get": {
         "operationId": "exportKubernetesOperations",
@@ -8290,6 +8703,12 @@
   },
   "components": {
     "securitySchemes": {
+      "apiKeyBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "MeshTransit personal API key (mtak1_)",
+        "description": "A personal API key, bound to one Workspace. It acts with its person's live permissions there, and only on operations marked x-meshtransit-api-key."
+      },
       "accountSessionBearer": {
         "type": "http",
         "scheme": "bearer",
@@ -8297,6 +8716,24 @@
       }
     },
     "parameters": {
+      "APIKeyID": {
+        "name": "key_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "MemberPrincipalID": {
+        "name": "principal_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
       "WorkspaceID": {
         "name": "workspace_id",
         "in": "path",
@@ -8580,6 +9017,87 @@
       }
     },
     "schemas": {
+      "APIKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A personal API key's metadata. Never carries the token or any part of its secret.",
+        "required": [
+          "id",
+          "display_prefix",
+          "workspace_id",
+          "principal_id",
+          "name",
+          "state",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "ended_at",
+          "end_reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_prefix": {
+            "type": "string",
+            "pattern": "^mtak1_[0-9A-Za-z]{22}$",
+            "description": "The non-secret start of the token, mtak1_<key id>"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "principal_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person whose live permissions the key uses"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "expired",
+              "revoked"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Refreshed at most every five minutes"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          }
+        }
+      },
       "KubernetesCARetireRequest": {
         "type": "object",
         "additionalProperties": false,

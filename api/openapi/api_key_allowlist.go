@@ -10,6 +10,7 @@ import (
 const (
 	// #nosec G101 -- OpenAPI extension property name, not a credential.
 	apiKeyExtensionName       = "x-meshtransit-api-key"
+	apiKeyBearerScheme        = "apiKeyBearer"
 	workspaceScopedPathPrefix = "/api/v1/workspaces/{workspace_id}/"
 	maximumAPIKeyAllowedOps   = 512
 )
@@ -83,15 +84,8 @@ func extractPathAPIKeyOperations(pathTemplate string, rawItem json.RawMessage) (
 		if err != nil {
 			return nil, ErrInvalidManagementProfile
 		}
-		rawFlag, present := operation[apiKeyExtensionName]
-		if !present {
-			continue
-		}
-		if strings.TrimSpace(string(rawFlag)) == "null" {
-			return nil, ErrInvalidManagementProfile
-		}
-		var enabled bool
-		if err := json.Unmarshal(rawFlag, &enabled); err != nil {
+		enabled, err := apiKeyMarked(operation)
+		if err != nil || enabled != operationAllowsAPIKeyBearer(operation) {
 			return nil, ErrInvalidManagementProfile
 		}
 		if !enabled {
@@ -123,4 +117,36 @@ func validAPIKeyPathTemplate(pathTemplate string) bool {
 		}
 	}
 	return true
+}
+
+// apiKeyMarked reads "x-meshtransit-api-key": absent is false; anything but
+// a JSON boolean is an error.
+func apiKeyMarked(operation map[string]json.RawMessage) (bool, error) {
+	rawFlag, present := operation[apiKeyExtensionName]
+	if !present {
+		return false, nil
+	}
+	if strings.TrimSpace(string(rawFlag)) == "null" {
+		return false, ErrInvalidManagementProfile
+	}
+	var enabled bool
+	if err := json.Unmarshal(rawFlag, &enabled); err != nil {
+		return false, ErrInvalidManagementProfile
+	}
+	return enabled, nil
+}
+
+// operationAllowsAPIKeyBearer reports whether the operation's security names
+// the API key bearer; the allowlist requires it exactly on marked operations.
+func operationAllowsAPIKeyBearer(operation map[string]json.RawMessage) bool {
+	var security []map[string]json.RawMessage
+	if json.Unmarshal(operation["security"], &security) != nil {
+		return false
+	}
+	for _, requirement := range security {
+		if _, present := requirement[apiKeyBearerScheme]; present {
+			return true
+		}
+	}
+	return false
 }

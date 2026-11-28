@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 325 {
-		t.Fatalf("len(Catalog()) = %d, want 325", len(catalog))
+	if len(catalog) != 326 {
+		t.Fatalf("len(Catalog()) = %d, want 326", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 325 {
-		t.Fatalf("LatestVersion() = %d, want 325", LatestVersion())
+	if LatestVersion() != 326 {
+		t.Fatalf("LatestVersion() = %d, want 326", LatestVersion())
 	}
 }
 
@@ -9604,5 +9604,25 @@ func TestMigration325APIKeyFirstOperations(t *testing.T) {
 	}
 	if got := strings.Count(sql325, "SET search_path TO 'pg_catalog'\n"); got != 3 {
 		t.Errorf("schema 325 pins the search path of %d restated functions, want 3", got)
+	}
+}
+
+// Schema 326 makes the creation replay read enter its Workspace scope before
+// it reads mesh.workspace, which has forced row security.
+func TestMigration326ReplayReadEntersItsScope(t *testing.T) {
+	t.Parallel()
+	sql326 := migrationVersion(t, 326).SQL
+	for _, want := range []string{
+		"CREATE OR REPLACE FUNCTION mesh_ops.read_api_key_by_step_up_v1(",
+		"v_workspace := mesh_ops.enter_workspace_management_scope_v1(p_workspace_public_id);",
+		"IF v_workspace IS NULL OR v_workspace <> v_actor.login_workspace_id THEN",
+		"SET plan_cache_mode = force_generic_plan",
+	} {
+		if !strings.Contains(sql326, want) {
+			t.Errorf("schema 326 lacks %q", want)
+		}
+	}
+	if strings.Contains(sql326, "FROM mesh.workspace AS workspace") || strings.Contains(sql326, "GRANT") {
+		t.Error("schema 326 still reads mesh.workspace unscoped, or changes grants")
 	}
 }

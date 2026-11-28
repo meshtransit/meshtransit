@@ -332,7 +332,7 @@ func (browser *BrowserManagement) Handle(response http.ResponseWriter, request *
 		isAuditEventExportRead(request) || isGuardrailOperation(request) || isInterchangeOperation(request) || isConnectionLogOperation(request) || isDeviceGroupOperation(request) || isSiteOperation(request) ||
 		isExitPoolOperation(request) || isDNSZoneOperation(request) || isIdentityCatalogOperation(request) ||
 		isDeviceLifecycleOperation(request) || isMemberLifecycleOperation(request) || isNetworkMemberOperation(request) || isEnrollmentKeyOperation(request) ||
-		isInvitationOperation(request) || isKubernetesClusterOperation(request) ||
+		isInvitationOperation(request) || isKubernetesClusterOperation(request) || isAPIKeyOperation(request) ||
 		isPolicyKubernetesAccessRead(request)
 	resourceSharing, _ := browserResourceSharingOperation(request)
 	if !prepare && !logout && !stepUpStart && !managementScopes && !sessionRead && !inventoryRead && !deviceRead && !distributionRead && !historyRead &&
@@ -679,7 +679,9 @@ func (browser *BrowserManagement) validRequest(request *http.Request) bool {
 			isPolicyKubernetesAccessRead(request))
 	auditRead := isAuditEventListRead(request) || isAuditEventExportRead(request) || isDeviceGroupRead(request) || isSiteRead(request) ||
 		isExitPoolRead(request) || isDNSZoneRead(request) || isIdentityCatalogRead(request) || isNetworkMemberRead(request) ||
-		isEnrollmentKeyRead(request)
+		isEnrollmentKeyRead(request) ||
+		// Own keys and a member's keys, with only page_token (V1-80).
+		isAPIKeyRead(request)
 	safeRead := approvalRead || managementScopeRead || sessionRead || inventoryRead || deviceRead || distributionRead || historyRead ||
 		enforcementRead ||
 		deploymentCapabilityRead ||

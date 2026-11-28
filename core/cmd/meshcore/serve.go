@@ -466,6 +466,15 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 			}
 			countries = table
 		}
+		var apiKeyManagement httpapi.APIKeyManager
+		if processConfig.API != nil {
+			composed, keyErr := composeAPIKeyManagement(processConfig.API.APIKeyDigest, storagePools.runtime)
+			if keyErr != nil {
+				logger.ErrorContext(ctx, "startup failed", "error_code", "api_key_composition_failure")
+				return 1
+			}
+			apiKeyManagement = composed
+		}
 		factory, loginService, composeErr := composePrivateIdentityRuntime(
 			ctx,
 			privateProfile,
@@ -473,6 +482,7 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 				Runtime: storagePools.runtime, Redis: redisClient, Logger: logger,
 				Mailer: mailer, Signup: processConfig.Signup, Interchange: processConfig.Interchange, FlowLog: processConfig.FlowLog,
 				DNSSuffix: processConfig.DNSSuffix, EnrollmentKeys: enrollmentKeys,
+				APIKeyManagement:   apiKeyManagement,
 				ServerTiming:       processConfig.ServerTiming,
 				KubernetesClusters: kubernetesClusters,
 				SubnetRoutes:       processConfig.SubnetRoutes, SiteDenied: processConfig.SiteDenied,

@@ -137,6 +137,8 @@ type privateIdentityPorts struct {
 	MemberLifecycle httpapi.MemberLifecycleManager
 	NetworkMembers  httpapi.NetworkMemberManager
 	EnrollmentKeys  httpapi.EnrollmentKeyManager
+	// APIKeyManagement manages personal API keys; nil answers 503.
+	APIKeyManagement httpapi.APIKeyManager
 	// KubernetesClusters manages Kubernetes clusters; nil answers 503.
 	KubernetesClusters httpapi.KubernetesClusterManager
 	Invitations        httpapi.InvitationManager
@@ -293,6 +295,7 @@ func composePrivateIdentity(
 		MemberLifecycle:                   ports.MemberLifecycle,
 		NetworkMembers:                    ports.NetworkMembers,
 		EnrollmentKeys:                    ports.EnrollmentKeys,
+		APIKeyManagement:                  ports.APIKeyManagement,
 		KubernetesClusters:                ports.KubernetesClusters,
 		Invitations:                       ports.Invitations,
 		SessionWorkspaces:                 ports.SessionWorkspaces,

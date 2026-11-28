@@ -145,6 +145,10 @@ func composeManagementAPIWithKeys(
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
 	}
+	apiKeyManagement, err := composeAPIKeyManagement(apiConfig.APIKeyDigest, runtimePool)
+	if err != nil {
+		return nil, nil, errors.Join(errInvalidManagementComposition, err)
+	}
 	var apiKeys httpapi.APIKeyAuthenticator
 	if apiConfig.APIKeyDigest != nil {
 		apiKeys, err = composeAPIKeyService(options.DeploymentID, options.RecoveryEpoch, apiConfig.APIKeyDigest, runtimePool)
@@ -487,6 +491,7 @@ func composeManagementAPIWithKeys(
 		DNSSuffix:             options.DNSSuffix,
 		EnrollmentKeys:        options.EnrollmentKeys,
 		KubernetesClusters:    options.KubernetesClusters,
+		APIKeyManagement:      apiKeyManagement,
 	})
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
@@ -576,6 +581,29 @@ func composeAPIKeyService(
 		return nil, err
 	}
 	return apikey.NewService(deploymentID, recoveryEpoch, keyring, store, accountsession.SystemClock{})
+}
+
+// composeAPIKeyManagement manages personal API keys. Without the digest
+// keyring, keys cannot be created, but existing ones can still be listed and
+// revoked.
+func composeAPIKeyManagement(digestConfig *config.APIKeyDigestConfig,
+	runtimePool *postgresadapter.Pool) (*apikey.Manager, error) {
+	var keyring *apikey.Keyring
+	if digestConfig != nil {
+		loaded, err := composeAPIKeyKeyring(*digestConfig)
+		if err != nil {
+			return nil, err
+		}
+		keyring = loaded
+	}
+	store, err := postgresadapter.NewAPIKeyManagementStore(runtimePool, postgresadapter.AccountSessionOptions{
+		StatementTimeout: managementStatementTimeout,
+		IdleTimeout:      managementTransactionIdle,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return apikey.NewManager(store, keyring)
 }
 
 func composeAPIKeyKeyring(digestConfig config.APIKeyDigestConfig) (*apikey.Keyring, error) {
