@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 326 {
-		t.Fatalf("len(Catalog()) = %d, want 326", len(catalog))
+	if len(catalog) != 327 {
+		t.Fatalf("len(Catalog()) = %d, want 327", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 326 {
-		t.Fatalf("LatestVersion() = %d, want 326", LatestVersion())
+	if LatestVersion() != 327 {
+		t.Fatalf("LatestVersion() = %d, want 327", LatestVersion())
 	}
 }
 
@@ -9624,5 +9624,35 @@ func TestMigration326ReplayReadEntersItsScope(t *testing.T) {
 	}
 	if strings.Contains(sql326, "FROM mesh.workspace AS workspace") || strings.Contains(sql326, "GRANT") {
 		t.Error("schema 326 still reads mesh.workspace unscoped, or changes grants")
+	}
+}
+
+// Schema 327 lets API keys issue Enrollment keys that end with them: the
+// issuing key is recorded, its Enrollment keys and Devices are capped to its
+// own life, and an ended key's Enrollment keys read as revoked when used.
+func TestMigration327APIKeyEnrollmentKeys(t *testing.T) {
+	t.Parallel()
+	sql327 := migrationVersion(t, 327).SQL
+	for _, want := range []string{
+		"ADD COLUMN created_by_api_key_id BIGINT;",
+		"CHECK (created_by_api_key_id IS NULL OR NOT device_never_expires) NOT VALID;",
+		"WHERE permission.permission_key IN ('enrollment_credential.issue', 'enrollment_credential.revoke')",
+		"CREATE OR REPLACE FUNCTION mesh_ops.issue_enrollment_key_v1(",
+		"CREATE OR REPLACE FUNCTION mesh_ops.lock_registration_credential_v2(",
+		"AND NOT mesh_ops.api_key_live_internal_v1(credential.created_by_api_key_id, v_now)",
+		"v_device_lifetime := LEAST(p_device_lifetime_seconds, v_remaining - 300);",
+		"v_key_lifetime := LEAST(p_key_lifetime_seconds, v_remaining - v_device_lifetime);",
+		"CREATE OR REPLACE FUNCTION mesh_ops.lock_registration_credential(",
+	} {
+		if !strings.Contains(sql327, want) {
+			t.Errorf("schema 327 lacks %q", want)
+		}
+	}
+	// The helpers are internal; the restated functions keep their grants.
+	if strings.Contains(sql327, "GRANT EXECUTE") || strings.Contains(sql327, "LOCK TABLE") {
+		t.Error("schema 327 grants a function or locks a table")
+	}
+	if strings.Count(sql327, "mesh.account_session AS session") != 2 {
+		t.Error("only the two SQL helpers may read Account Sessions")
 	}
 }

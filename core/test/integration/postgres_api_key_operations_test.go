@@ -37,10 +37,10 @@ FROM mesh.api_key_permission AS allowed JOIN mesh.permission AS permission ON pe
 WHERE permission.risk_class <> 'read'`).Scan(&keys); err != nil {
 		t.Fatalf("read key allowlist: %v", err)
 	}
-	// The first key operations only read: minting Enrollment keys and audit
-	// export wait for their own fences, so no other permission is open.
-	if len(keys) != 0 {
-		t.Fatalf("non-read permissions open to keys = %v, want none", keys)
+	// Beside the reads, only Enrollment keys (schema 327, with their own
+	// fences); audit export waits until the export names the key.
+	if want := []string{"enrollment_credential.issue", "enrollment_credential.revoke"}; !slices.Equal(keys, want) {
+		t.Fatalf("non-read permissions open to keys = %v, want %v", keys, want)
 	}
 	var reads int
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM mesh.api_key_permission AS allowed

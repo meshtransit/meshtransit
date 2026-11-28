@@ -128,20 +128,24 @@ func assertAPIKeyAuditGUCPropagation(
 	t.Helper()
 	service := newIntegrationEnrollmentKeyService(t, runtimePool)
 	ctxWithCred := accountsession.WithActorCredential(ctx, apiKeySession)
+	// Schema 327: a key issues Enrollment keys, but never for a Device that
+	// never expires.
 	if _, err := service.Issue(ctxWithCred, apiKeySession, enrollmentkey.IssueRequest{
-		Scope: scope, Description: "must fail before write allowlist",
+		Scope: scope, Description: "never expires",
 		DeviceLifetime: enrollment.NeverExpiringDeviceLifetime(), CorrelationID: newCorrelationID(t),
-	}); !errors.Is(err, enrollmentkey.ErrForbidden) {
-		t.Fatalf("unallowlisted write err = %v, want ErrForbidden", err)
+	}); !errors.Is(err, enrollmentkey.ErrInvalid) {
+		t.Fatalf("never-expiring Device from an API key err = %v, want ErrInvalid", err)
 	}
-	defer grantTemporaryAPIKeyPermission(ctx, t, admin, "enrollment_credential.issue")()
-	defer grantTemporaryAPIKeyPermission(ctx, t, admin, "enrollment_credential.revoke")()
 	if _, err := service.List(ctxWithCred, apiKeySession, scope); err != nil {
 		t.Fatalf("enrollment key List() with API key: %v", err)
 	}
+	dayLong, err := enrollment.NewDeviceLifetime(24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	issued, err := service.Issue(ctxWithCred, apiKeySession, enrollmentkey.IssueRequest{
 		Scope: scope, Description: "created by api key",
-		DeviceLifetime: enrollment.NeverExpiringDeviceLifetime(), CorrelationID: newCorrelationID(t),
+		DeviceLifetime: dayLong, CorrelationID: newCorrelationID(t),
 	})
 	if err != nil {
 		t.Fatalf("enrollment key Issue() with API key: %v", err)
@@ -158,18 +162,6 @@ ORDER BY event_identity_id DESC LIMIT 1`, issued.Key().ID().String()).Scan(&kind
 	}
 	if _, err := service.Revoke(ctxWithCred, apiKeySession, scope, issued.Key().ID(), newCorrelationID(t)); err != nil {
 		t.Fatalf("revoke temporary enrollment key: %v", err)
-	}
-}
-
-func grantTemporaryAPIKeyPermission(ctx context.Context, t *testing.T, admin *pgx.Conn, permissionKey string) func() {
-	t.Helper()
-	if _, err := admin.Exec(ctx, `INSERT INTO mesh.api_key_permission (permission_id)
-SELECT id FROM mesh.permission WHERE permission_key = $1 ON CONFLICT DO NOTHING`, permissionKey); err != nil {
-		t.Fatalf("grant temporary api_key_permission %s: %v", permissionKey, err)
-	}
-	return func() {
-		_, _ = admin.Exec(ctx, `DELETE FROM mesh.api_key_permission
-WHERE permission_id = (SELECT id FROM mesh.permission WHERE permission_key = $1)`, permissionKey)
 	}
 }
 

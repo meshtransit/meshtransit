@@ -753,6 +753,8 @@ func Catalog() []Migration {
 			apiKeyFirstOperationsSQL),
 		newMigration(326, "The API key creation replay read enters its Workspace scope",
 			apiKeyReplayReadScopeSQL),
+		newMigration(327, "API keys issue Enrollment keys that end with them",
+			apiKeyEnrollmentKeysSQL),
 	}
 }
 
@@ -1510,3 +1512,6 @@ var apiKeyFirstOperationsSQL string
 
 //go:embed 000326_api_key_replay_read_scope.up.sql
 var apiKeyReplayReadScopeSQL string
+
+//go:embed 000327_api_key_enrollment_keys.up.sql
+var apiKeyEnrollmentKeysSQL string
