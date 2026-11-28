@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 324 {
-		t.Fatalf("len(Catalog()) = %d, want 324", len(catalog))
+	if len(catalog) != 325 {
+		t.Fatalf("len(Catalog()) = %d, want 325", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 324 {
-		t.Fatalf("LatestVersion() = %d, want 324", LatestVersion())
+	if LatestVersion() != 325 {
+		t.Fatalf("LatestVersion() = %d, want 325", LatestVersion())
 	}
 }
 
@@ -9562,5 +9562,47 @@ func TestMigration324APIKeyStepUpReauth(t *testing.T) {
 	}
 	if got := strings.Count(sql324, "TO mesh_api_rights;"); got != 6 {
 		t.Errorf("schema 324 grants TO mesh_api_rights %d times, want 6", got)
+	}
+}
+
+// Schema 325 (V1-80 A5) opens the first, read-only operations to API keys:
+// Network summaries that admit a key in its own Workspace, audit pages naming
+// the key, a replay read for creation, and the live key count.
+func TestMigration325APIKeyFirstOperations(t *testing.T) {
+	t.Parallel()
+	sql325 := migrationVersion(t, 325).SQL
+	for _, want := range []string{
+		"CREATE FUNCTION mesh_ops.console_summary_authority_internal_v2(",
+		"CREATE FUNCTION mesh_ops.read_console_network_summaries_v2(",
+		"CREATE FUNCTION mesh_ops.read_console_network_summary_v2(",
+		"CREATE FUNCTION mesh_ops.list_workspace_audit_events_v2(",
+		"CREATE FUNCTION mesh_ops.read_api_key_by_step_up_v1(",
+		"CREATE FUNCTION mesh_ops.count_live_api_keys_v1(",
+		"OR (session.kind = 'api_key' AND session.state = 'api_key'))",
+		"SELECT 1 FROM mesh.api_key_permission AS key_permission",
+		"GRANT EXECUTE ON FUNCTION mesh_ops.count_live_api_keys_v1(UUID) TO mesh_worker;",
+	} {
+		if !strings.Contains(sql325, want) {
+			t.Errorf("schema 325 lacks %q", want)
+		}
+	}
+	// The helper is internal: revoked from everyone, granted to no one.
+	if strings.Contains(sql325, "GRANT EXECUTE ON FUNCTION mesh_ops.console_summary_authority_internal_v2") {
+		t.Error("schema 325 grants the internal summary authority helper")
+	}
+	if got := strings.Count(sql325, "TO mesh_api_rights;"); got != 4 {
+		t.Errorf("schema 325 grants TO mesh_api_rights %d times, want 4", got)
+	}
+	if strings.Contains(sql325, "LOCK TABLE") || strings.Contains(sql325, "CREATE OR REPLACE FUNCTION") {
+		t.Error("schema 325 must add new functions only and never lock tables")
+	}
+	if strings.Contains(sql325, "AND session.state = 'active'\n") {
+		t.Error("schema 325 still filters a key-admitting function on session.state = 'active' alone")
+	}
+	if strings.Contains(sql325, "INSERT INTO mesh.api_key_permission") {
+		t.Error("schema 325 opens a permission to keys; the first key operations only read")
+	}
+	if got := strings.Count(sql325, "SET search_path TO 'pg_catalog'\n"); got != 3 {
+		t.Errorf("schema 325 pins the search path of %d restated functions, want 3", got)
 	}
 }

@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -139,6 +140,9 @@ func verifyCreateAPIKeyV2AndReplay(
 	callCreateAPIKeyV2InTx(ctx, t, apiTx, session, wsID, stepUpTxID, keyID2, keySessID2, changeID2, "MTA20")
 	unknownTx, _ := publicid.New()
 	callCreateAPIKeyV2InTx(ctx, t, apiTx, session, wsID, oidcauth.TransactionID(unknownTx), keyID2, keySessID2, changeID2, "MTA20")
+	// A retried creation finds the key its grant made, as metadata only.
+	assertReadAPIKeyByStepUp(ctx, t, apiTx, session, wsID.String(), stepUpTxID.String(), keyID.String())
+	assertReadAPIKeyByStepUp(ctx, t, apiTx, session, wsID.String(), unknownTx.String(), "")
 	_ = apiTx.Rollback(ctx)
 
 	// 2) Verify exact DB row state in a rolled-back admin transaction.
@@ -149,6 +153,7 @@ func verifyCreateAPIKeyV2AndReplay(
 	defer func() { _ = adminTx.Rollback(ctx) }()
 	callCreateAPIKeyV2InTx(ctx, t, adminTx, session, wsID, stepUpTxID, keyID, keySessID, changeID, "")
 	assertStepUpConsumedState(ctx, t, adminTx, stepUpTxID, keyID)
+	assertReadAPIKeyByStepUpRefusals(ctx, t, adminTx, session, wsID.String(), stepUpTxID.String(), keySessID.String())
 }
 
 func assertStepUpSecurityRejections(
@@ -494,5 +499,86 @@ func newIntegrationStepUpCompletionIDs(t *testing.T) oidcauth.StepUpCompletionID
 	return oidcauth.StepUpCompletionIDs{
 		GrantID: ids[0], ChangeID: ids[1], GrantAuditID: ids[2],
 		GrantOutboxID: ids[3], SuccessAuditID: ids[4], SuccessOutboxID: ids[5],
+	}
+}
+
+func assertReadAPIKeyByStepUp(
+	ctx context.Context, t *testing.T, tx pgx.Tx, session accountsession.Session, wsID, stepUpTxID, wantKeyID string,
+) {
+	t.Helper()
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT mesh_ops.read_api_key_by_step_up_v1(
+		$1::UUID, $2::UUID, $3::UUID, $4::UUID, $5::BIGINT, $6::BIGINT, $7::BIGINT, $8::BIGINT, $9::BIGINT,
+		$10::UUID, $11::UUID)`,
+		session.ID().String(), session.DeploymentID().String(), session.PrincipalID().String(),
+		session.IdentitySubjectID().String(), session.Version(), session.PrincipalAuthorityGeneration(),
+		session.AccountSessionGeneration(), session.ProviderGeneration(), session.DeploymentRecoveryEpoch(),
+		wsID, stepUpTxID,
+	).Scan(&raw); err != nil {
+		t.Fatalf("read_api_key_by_step_up_v1(): %v", err)
+	}
+	if wantKeyID == "" {
+		if raw != nil {
+			t.Errorf("read_api_key_by_step_up_v1(unknown) = %s, want NULL", string(raw))
+		}
+		return
+	}
+	if bytes.Contains(raw, []byte("token")) || bytes.Contains(raw, []byte("digest")) {
+		t.Errorf("read_api_key_by_step_up_v1() leaks secret material: %s", string(raw))
+	}
+	var doc struct {
+		Key struct {
+			ID string `json:"id"`
+		} `json:"key"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Key.ID != wantKeyID {
+		t.Errorf("read_api_key_by_step_up_v1() = %s (%v), want key %s", string(raw), err, wantKeyID)
+	}
+}
+
+// assertReadAPIKeyByStepUpRefusals proves the replay read answers only the
+// Session that consumed the grant, in its Workspace, with a live Session.
+func assertReadAPIKeyByStepUpRefusals(
+	ctx context.Context, t *testing.T, tx pgx.Tx, session accountsession.Session, wsID, stepUpTxID, keySessID string,
+) {
+	t.Helper()
+	call := func(name, generationShift, sessionID, ws string) ([]byte, error) {
+		var raw []byte
+		err := inSavepointTx(ctx, t, tx, func() error {
+			return tx.QueryRow(ctx, `SELECT mesh_ops.read_api_key_by_step_up_v1(
+    session.public_id, deployment.installation_public_id, principal.public_id, subject.public_id,
+    session.version, session.principal_authority_generation, session.account_session_generation + `+generationShift+`,
+    session.provider_generation, session.deployment_recovery_epoch, $2::UUID, $3::UUID)`+memberActorFromSQL+
+				`WHERE session.public_id = $1::UUID`, sessionID, ws, stepUpTxID).Scan(&raw)
+		})
+		if err != nil && errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("%s: Session row %s missing", name, sessionID)
+		}
+		return raw, err
+	}
+	if raw, err := call("baseline", "0", session.ID().String(), wsID); err != nil || raw == nil {
+		t.Fatalf("baseline: replay read by the consuming Session = %s, %v", string(raw), err)
+	}
+	twin := "01890f00-0000-7000-8000-00000000f301"
+	execReplicaTx(ctx, t, tx, `INSERT INTO mesh.account_session (`+sessionRowColumns+`)
+SELECT $1::UUID, deployment_id, principal_id, identity_provider_id, identity_subject_id, identity_provider_client_id,
+    login_workspace_id, token_digest_algorithm, token_digest_key_id, pg_catalog.sha256(pg_catalog.convert_to($1::TEXT, 'UTF8')),
+    provider_generation, authentication_time, acr, amr, principal_authority_generation, account_session_generation,
+    deployment_recovery_epoch, issued_at, last_used_at, idle_expires_at, absolute_expires_at, state, kind,
+    created_at, updated_at
+FROM mesh.account_session WHERE public_id = $2::UUID`, twin, session.ID().String())
+	if raw, err := call("second Session", "0", twin, wsID); err != nil || raw != nil {
+		t.Errorf("second Session of the same person: replay read = %s, %v; want NULL", string(raw), err)
+	}
+	for _, refused := range []struct{ name, shift, session, ws string }{
+		{"API key Session", "0", keySessID, wsID},
+		{"another Workspace", "0", session.ID().String(), "01890f00-0000-7000-8000-00000000f3ff"},
+		{"stale Account Session generation", "1", session.ID().String(), wsID},
+	} {
+		raw, err := call(refused.name, refused.shift, refused.session, refused.ws)
+		if raw != nil {
+			t.Errorf("%s: replay read returned %s", refused.name, string(raw))
+		}
+		assertPGError(t, refused.name, err, "42501", "API key read is not authorized")
 	}
 }
