@@ -527,6 +527,7 @@ func TestPostgreSQLMigrations(t *testing.T) {
 	// assign roles.
 	assertPostgreSQLConnectionLogs(ctx, t, adminConnection, runtimePool, migrationConfig)
 	assertPostgreSQLEnrollmentKeys(ctx, t, adminConnection, runtimePool)
+	assertPostgreSQLAPIKeyRuntime(ctx, t, adminConnection, runtimePool)
 	assertPostgreSQLSingleUseEnrollmentKey(ctx, t, adminConnection, runtimePool)
 	assertPostgreSQLKubernetesClusters(ctx, t, adminConnection, runtimeConnection, runtimePool, workerPool,
 		workerConnection)

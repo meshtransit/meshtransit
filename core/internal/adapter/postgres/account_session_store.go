@@ -165,7 +165,7 @@ func (store *AccountSessionStore) Resolve(
 // A normal request can renew a live session after 15 minutes of use. This
 // check only avoids unnecessary write transactions; SQL enforces the boundary.
 func shouldTouchAccountSession(session accountsession.Session, now time.Time) bool {
-	return session.IsValid() && now.Before(session.AbsoluteExpiresAt()) &&
+	return session.IsValid() && !session.IsAPIKey() && now.Before(session.AbsoluteExpiresAt()) &&
 		now.After(session.IdleExpiresAt().Add(-45*time.Minute))
 }
 
@@ -254,7 +254,7 @@ func (store *AccountSessionStore) ReadManagementScopes(
 	}()
 	workspaceID, hasWorkspace := session.LoginWorkspaceID()
 	if ctx == nil || store == nil || store.database == nil ||
-		!validAccountSessionOptions(store.options) || !session.IsValid() || !hasWorkspace ||
+		!validAccountSessionOptions(store.options) || !session.IsValid() || session.IsAPIKey() || !hasWorkspace ||
 		(!after.IsValid() && after != (network.ID{})) || limit < 1 ||
 		limit > sessioncontext.MaximumPageSize+1 {
 		return sessioncontext.ReadResult{}, sessioncontext.ErrInvalidRequest
@@ -334,7 +334,7 @@ func (store *AccountSessionStore) ReadDeploymentCapabilities(
 	}()
 	workspaceID, hasWorkspace := session.LoginWorkspaceID()
 	if ctx == nil || store == nil || store.database == nil ||
-		!validAccountSessionOptions(store.options) || !session.IsValid() || !hasWorkspace {
+		!validAccountSessionOptions(store.options) || !session.IsValid() || session.IsAPIKey() || !hasWorkspace {
 		return sessioncontext.CapabilityReadResult{}, sessioncontext.ErrInvalidCapabilityRequest
 	}
 	transaction, err := store.database.Begin(ctx)

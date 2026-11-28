@@ -44,6 +44,17 @@ const (
 	// SubjectNetworkChange identifies one person's budget for changes that
 	// rebuild every map of one Network.
 	SubjectNetworkChange SubjectKind = "network_change"
+	// SubjectAPIKey identifies the per-key budget for one personal API key.
+	// #nosec G101 -- rate-limit namespace label, not a credential.
+	SubjectAPIKey SubjectKind = "api_key"
+	// SubjectAPIKeyPrincipal identifies the combined budget across all API keys
+	// belonging to one Principal within a Workspace.
+	// #nosec G101 -- rate-limit namespace label, not a credential.
+	SubjectAPIKeyPrincipal SubjectKind = "api_key_principal"
+	// SubjectAPIKeyWorkspace identifies the combined budget across all API keys
+	// belonging to one Workspace.
+	// #nosec G101 -- rate-limit namespace label, not a credential.
+	SubjectAPIKeyWorkspace SubjectKind = "api_key_workspace"
 )
 
 // DigestKeyID is the public version identifier for one HMAC key.
@@ -208,7 +219,8 @@ func (decision Decision) IsValid() bool {
 
 func validSubjectKind(kind SubjectKind) bool {
 	return kind == SubjectSource || kind == SubjectAccountSession || kind == SubjectAuthTransaction ||
-		kind == SubjectNetworkChange
+		kind == SubjectNetworkChange || kind == SubjectAPIKey ||
+		kind == SubjectAPIKeyPrincipal || kind == SubjectAPIKeyWorkspace
 }
 
 func validKeyID(value string) bool {

@@ -13,8 +13,10 @@ import (
 	postgresadapter "meshtransit.net/core/internal/adapter/postgres"
 	"meshtransit.net/core/internal/domain/accessgraph"
 	"meshtransit.net/core/internal/domain/accessgraph/simulation"
+	"meshtransit.net/core/internal/domain/deployment"
 	"meshtransit.net/core/internal/domain/dnsname"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
+	"meshtransit.net/core/internal/domain/identity/apikey"
 	"meshtransit.net/core/internal/domain/node/revocation"
 	policyapproval "meshtransit.net/core/internal/domain/policy/approval"
 	"meshtransit.net/core/internal/domain/policy/compilation"
@@ -52,6 +54,9 @@ type managementCompositionKeys struct {
 type managementCompositionOptions struct {
 	API  config.APIConfig
 	Keys managementCompositionKeys
+	// DeploymentID and RecoveryEpoch identify this Deployment for API key verification.
+	DeploymentID  deployment.ID
+	RecoveryEpoch int64
 	// DNSSuffix presents share names (MESHTRANSIT_DNS_SUFFIX); zero: the default.
 	DNSSuffix dnsname.Suffix
 	// EnrollmentKeys issues enrollment keys; nil reports them unavailable.
@@ -139,6 +144,13 @@ func composeManagementAPIWithKeys(
 	sessions, err := accountsession.NewService(keys.sessions, accountSessionStore, accountsession.SystemClock{})
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
+	}
+	var apiKeys httpapi.APIKeyAuthenticator
+	if apiConfig.APIKeyDigest != nil {
+		apiKeys, err = composeAPIKeyService(options.DeploymentID, options.RecoveryEpoch, apiConfig.APIKeyDigest, runtimePool)
+		if err != nil {
+			return nil, nil, errors.Join(errInvalidManagementComposition, err)
+		}
 	}
 	revocationStore, err := postgresadapter.NewDeviceRevocationStore(
 		runtimePool,
@@ -450,7 +462,7 @@ func composeManagementAPIWithKeys(
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
 	}
 	handler, err := httpapi.NewManagementHandler(httpapi.ManagementHandlerOptions{
-		Sessions: sessions, Revocations: revocations, PolicyPublications: policyPublications,
+		Sessions: sessions, APIKeys: apiKeys, Revocations: revocations, PolicyPublications: policyPublications,
 		PolicyCompilations:                policyCompiler,
 		PolicyExplanations:                policyExplainer,
 		AccessGraphs:                      policyExplainer,
@@ -541,6 +553,58 @@ func loadAccountSessionDigestKey(
 	}
 	defer clear(material)
 	return accountsession.NewDigestKey(keyConfig.ID, material)
+}
+
+func composeAPIKeyService(
+	deploymentID deployment.ID,
+	recoveryEpoch int64,
+	digestConfig *config.APIKeyDigestConfig,
+	runtimePool *postgresadapter.Pool,
+) (*apikey.Service, error) {
+	if !deploymentID.IsValid() || recoveryEpoch <= 0 || digestConfig == nil {
+		return nil, errInvalidManagementComposition
+	}
+	keyring, err := composeAPIKeyKeyring(*digestConfig)
+	if err != nil {
+		return nil, err
+	}
+	store, err := postgresadapter.NewAPIKeyAuthStore(runtimePool, postgresadapter.AccountSessionOptions{
+		StatementTimeout: managementStatementTimeout,
+		IdleTimeout:      managementTransactionIdle,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return apikey.NewService(deploymentID, recoveryEpoch, keyring, store, accountsession.SystemClock{})
+}
+
+func composeAPIKeyKeyring(digestConfig config.APIKeyDigestConfig) (*apikey.Keyring, error) {
+	active, err := loadAPIKeyDigestKey(digestConfig.Active)
+	if err != nil {
+		return nil, errors.Join(errInvalidManagementComposition, errors.New("active api key digest rejected"))
+	}
+	verifyOnly := make([]apikey.DigestKey, 0, len(digestConfig.VerifyOnly))
+	for _, entry := range digestConfig.VerifyOnly {
+		key, keyErr := loadAPIKeyDigestKey(entry)
+		if keyErr != nil {
+			return nil, errors.Join(errInvalidManagementComposition, errors.New("verify-only api key digest rejected"))
+		}
+		verifyOnly = append(verifyOnly, key)
+	}
+	keyring, err := apikey.NewKeyring(active, verifyOnly...)
+	if err != nil {
+		return nil, errors.Join(errInvalidManagementComposition, err)
+	}
+	return keyring, nil
+}
+
+func loadAPIKeyDigestKey(keyConfig config.APIKeyDigestKeyConfig) (apikey.DigestKey, error) {
+	material, err := readManagementKeyMaterial(keyConfig.MaterialFile)
+	if err != nil {
+		return apikey.DigestKey{}, err
+	}
+	defer clear(material)
+	return apikey.NewDigestKey(keyConfig.ID, material)
 }
 
 func composeIdempotencyDigester(

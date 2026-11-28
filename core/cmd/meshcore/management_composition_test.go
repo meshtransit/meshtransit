@@ -13,6 +13,7 @@ import (
 
 	postgresadapter "meshtransit.net/core/internal/adapter/postgres"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
+	"meshtransit.net/core/internal/domain/identity/apikey"
 	"meshtransit.net/core/internal/platform/config"
 	"meshtransit.net/core/internal/platform/ratelimit"
 )
@@ -76,6 +77,55 @@ func TestComposeAccountSessionKeyringSupportsPreviousKey(t *testing.T) {
 	if len(digests) != 2 || digests[0].KeyID().String() != "session-v1" ||
 		digests[1].KeyID().String() != "session-v0" {
 		t.Fatalf("digest key IDs = %+v, want active then previous", digests)
+	}
+}
+
+func TestComposeAPIKeyKeyringSupportsMultipleVerifyKeys(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeKey := func(name string, fill byte) string {
+		path := filepath.Join(dir, name)
+		writeCredentialDigestTestKey(t, path, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{fill}, 32)))
+		return path
+	}
+	_, paths := managementProcessConfigFixture(t, false)
+	values := map[string]string{
+		"MESHTRANSIT_ROLE":                                       "api",
+		"MESHTRANSIT_POSTGRES_ADDRESS":                           "127.0.0.1:5432",
+		"MESHTRANSIT_POSTGRES_DATABASE":                          "meshtransit",
+		"MESHTRANSIT_POSTGRES_CA_FILE":                           paths["certificate"],
+		"MESHTRANSIT_POSTGRES_RUNTIME_USER":                      "mesh_runtime",
+		"MESHTRANSIT_POSTGRES_RUNTIME_PASSWORD_FILE":             paths["password"],
+		"MESHTRANSIT_REDIS_ADDRESS":                              "127.0.0.1:6379",
+		"MESHTRANSIT_REDIS_USERNAME":                             "mesh_api",
+		"MESHTRANSIT_REDIS_PASSWORD_FILE":                        paths["password"],
+		"MESHTRANSIT_REDIS_CA_FILE":                              paths["certificate"],
+		"MESHTRANSIT_API_TLS_CERTIFICATE_FILE":                   paths["certificate"],
+		"MESHTRANSIT_API_TLS_PRIVATE_KEY_FILE":                   paths["tls-key"],
+		"MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_ACTIVE_KEY_ID":   "session-v1",
+		"MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_ACTIVE_KEY_FILE": paths["session"],
+		"MESHTRANSIT_API_IDEMPOTENCY_DIGEST_KEY_ID":              "idempotency-v1",
+		"MESHTRANSIT_API_IDEMPOTENCY_DIGEST_KEY_FILE":            paths["idempotency"],
+		"MESHTRANSIT_API_RATE_LIMIT_DIGEST_KEY_ID":               "rate-limit-v1",
+		"MESHTRANSIT_API_RATE_LIMIT_DIGEST_KEY_FILE":             paths["rate-limit"],
+		"MESHTRANSIT_API_KEY_DIGEST_ACTIVE_KEY_ID":               "ak-v2",
+		"MESHTRANSIT_API_KEY_DIGEST_ACTIVE_KEY_FILE":             writeKey("ak-v2.key", 0x22),
+		"MESHTRANSIT_API_KEY_DIGEST_VERIFY_KEYS":                 "ak-v1=" + writeKey("ak-v1.key", 0x11),
+	}
+	loaded, err := config.Load(func(k string) (string, bool) { v, ok := values[k]; return v, ok })
+	if err != nil {
+		t.Fatalf("config.Load() error = %v", err)
+	}
+	ring, err := composeAPIKeyKeyring(*loaded.API.APIKeyDigest)
+	if err != nil {
+		t.Fatalf("composeAPIKeyKeyring() error = %v", err)
+	}
+	keyID, _ := apikey.ParseID("01890f00-0000-7000-8000-000000000980")
+	tok, _ := apikey.GenerateToken(keyID)
+	digest, err := ring.ActiveDigest(tok)
+	if err != nil || digest.KeyID().String() != "ak-v2" || !ring.Verify(tok, digest) {
+		t.Fatalf("active digest/verify failed: err=%v key=%v", err, digest.KeyID())
 	}
 }
 

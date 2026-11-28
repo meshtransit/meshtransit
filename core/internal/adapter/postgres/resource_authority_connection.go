@@ -31,7 +31,7 @@ func (database pgxResourceAuthorityDatabase) Begin(
 	if readOnly {
 		accessMode = pgx.ReadOnly
 	}
-	transaction, err := database.pool.BeginTx(ctx, pgx.TxOptions{
+	transaction, err := beginPoolTxWithActorCredential(ctx, database.pool, pgx.TxOptions{
 		IsoLevel: pgx.ReadCommitted, AccessMode: accessMode,
 	})
 	if err != nil {
@@ -43,7 +43,7 @@ func (database pgxResourceAuthorityDatabase) Begin(
 func (database pgxResourceAuthorityDatabase) BeginRepeatableRead(
 	ctx context.Context,
 ) (resourceAuthorityDatabaseTransaction, error) {
-	transaction, err := database.pool.BeginTx(ctx, pgx.TxOptions{
+	transaction, err := beginPoolTxWithActorCredential(ctx, database.pool, pgx.TxOptions{
 		IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadWrite,
 	})
 	if err != nil {

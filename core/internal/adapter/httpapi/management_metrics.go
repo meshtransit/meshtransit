@@ -12,11 +12,12 @@ var ErrInvalidManagementTelemetry = errors.New("invalid management telemetry")
 
 // ManagementTelemetry owns bounded-cardinality management request metrics.
 type ManagementTelemetry struct {
-	collectors []prometheus.Collector
-	active     prometheus.Gauge
-	limit      prometheus.Gauge
-	requests   *prometheus.CounterVec
-	duration   *prometheus.HistogramVec
+	collectors  []prometheus.Collector
+	active      prometheus.Gauge
+	limit       prometheus.Gauge
+	requests    *prometheus.CounterVec
+	duration    *prometheus.HistogramVec
+	apiKeyAuths *prometheus.CounterVec
 }
 
 // NewManagementTelemetry constructs isolated metrics without the default registry.
@@ -42,10 +43,14 @@ func NewManagementTelemetry(requestLimit int) (*ManagementTelemetry, error) {
 		Help:    "Management request duration by bounded operation and terminal result.",
 		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
 	}, []string{"operation", "result"})
+	apiKeyAuths := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meshtransit_api_key_authentications_total",
+		Help: "Total personal API key authentication attempts by bounded result.",
+	}, []string{"result"})
 	telemetry := &ManagementTelemetry{
-		active: active, limit: limit, requests: requests, duration: duration,
+		active: active, limit: limit, requests: requests, duration: duration, apiKeyAuths: apiKeyAuths,
 	}
-	telemetry.collectors = []prometheus.Collector{active, limit, requests, duration}
+	telemetry.collectors = []prometheus.Collector{active, limit, requests, duration, apiKeyAuths}
 	return telemetry, nil
 }
 
@@ -55,6 +60,13 @@ func (telemetry *ManagementTelemetry) requestClosed() { telemetry.active.Dec() }
 func (telemetry *ManagementTelemetry) observe(operation, result string, duration time.Duration) {
 	telemetry.requests.WithLabelValues(operation, result).Inc()
 	telemetry.duration.WithLabelValues(operation, result).Observe(duration.Seconds())
+}
+
+func (telemetry *ManagementTelemetry) observeAPIKeyAuthentication(result string) {
+	if telemetry == nil || telemetry.apiKeyAuths == nil {
+		return
+	}
+	telemetry.apiKeyAuths.WithLabelValues(result).Inc()
 }
 
 // Describe implements prometheus.Collector.

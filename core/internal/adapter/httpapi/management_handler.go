@@ -19,6 +19,7 @@ import (
 	"meshtransit.net/core/internal/domain/accessgraph/simulation"
 	"meshtransit.net/core/internal/domain/dnsname"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
+	"meshtransit.net/core/internal/domain/identity/apikey"
 	"meshtransit.net/core/internal/domain/network"
 	"meshtransit.net/core/internal/domain/networksummary"
 	"meshtransit.net/core/internal/domain/node"
@@ -239,11 +240,19 @@ type PublicIDGenerator interface {
 
 // ManagementHandlerOptions contains immutable management-boundary dependencies.
 type ManagementHandlerOptions struct {
-	Sessions           AccountSessionAuthenticator
-	Revocations        DeviceRevoker
-	PolicyPublications PolicyPublisher
-	PolicyCompilations PolicyCompiler
-	PolicyExplanations PolicyExplainer
+	Sessions AccountSessionAuthenticator
+	// APIKeys authenticates personal API key bearers; nil fails closed for mtak1_.
+	APIKeys APIKeyAuthenticator
+	// APIKeyAllowlist overrides the contract allowlist when non-nil; nil loads
+	// operations marked x-meshtransit-api-key in api/openapi/management_v1.json.
+	APIKeyAllowlist          *APIKeyAllowlist
+	APIKeyRateLimit          ratelimit.Policy
+	APIKeyPrincipalRateLimit ratelimit.Policy
+	APIKeyWorkspaceRateLimit ratelimit.Policy
+	Revocations              DeviceRevoker
+	PolicyPublications       PolicyPublisher
+	PolicyCompilations       PolicyCompiler
+	PolicyExplanations       PolicyExplainer
 	// AccessGraphs lists the effective graph; nil answers that route 503.
 	AccessGraphs      AccessGraphLister
 	PolicySimulations PolicySimulator
@@ -367,6 +376,11 @@ type ManagementHandlerOptions struct {
 // ManagementHandler validates public management requests before application use cases.
 type ManagementHandler struct {
 	sessions                  AccountSessionAuthenticator
+	apiKeys                   APIKeyAuthenticator
+	apiKeyAllowlist           *APIKeyAllowlist
+	apiKeyPolicy              ratelimit.Policy
+	apiKeyPrincipalPolicy     ratelimit.Policy
+	apiKeyWorkspacePolicy     ratelimit.Policy
 	revocations               DeviceRevoker
 	policies                  PolicyPublisher
 	policyCompiler            PolicyCompiler
@@ -462,8 +476,29 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 	if err != nil {
 		return nil, errors.Join(ErrInvalidManagementHandler, err)
 	}
+	allowlist := options.APIKeyAllowlist
+	if allowlist == nil {
+		allowlist, err = defaultAPIKeyAllowlist()
+		if err != nil {
+			return nil, errors.Join(ErrInvalidManagementHandler, err)
+		}
+	}
+	apiKeyPolicy, apiKeyPrincipalPolicy, apiKeyWorkspacePolicy, err := resolveAPIKeyRatePolicies(
+		options.SessionRateLimit,
+		options.APIKeyRateLimit,
+		options.APIKeyPrincipalRateLimit,
+		options.APIKeyWorkspaceRateLimit,
+	)
+	if err != nil {
+		return nil, errors.Join(ErrInvalidManagementHandler, err)
+	}
 	return &ManagementHandler{
 		sessions:                  options.Sessions,
+		apiKeys:                   options.APIKeys,
+		apiKeyAllowlist:           allowlist,
+		apiKeyPolicy:              apiKeyPolicy,
+		apiKeyPrincipalPolicy:     apiKeyPrincipalPolicy,
+		apiKeyWorkspacePolicy:     apiKeyWorkspacePolicy,
 		revocations:               options.Revocations,
 		policies:                  options.PolicyPublications,
 		policyCompiler:            options.PolicyCompilations,
@@ -571,17 +606,20 @@ func (handler *ManagementHandler) serveHTTP(
 	setManagementSecurityHeaders(response.Header(), correlationID)
 	operation := unknownManagementOperation
 	resultCode := "internal_failure"
+	apiKeyID := ""
 	startedAt := time.Now()
 	defer func() {
 		handler.telemetry.observe(operation, resultCode, time.Since(startedAt))
-		handler.logger.InfoContext(
-			request.Context(),
-			"management request completed",
+		attrs := []any{
 			"operation", operation,
 			"result", resultCode,
 			"correlation_id", correlationID.String(),
 			"duration_ms", time.Since(startedAt).Milliseconds(),
-		)
+		}
+		if apiKeyID != "" {
+			attrs = append(attrs, "api_key_id", apiKeyID)
+		}
+		handler.logger.InfoContext(request.Context(), "management request completed", attrs...)
 	}()
 
 	select {
@@ -875,7 +913,18 @@ func (handler *ManagementHandler) serveHTTP(
 		return
 	}
 	handler.refundAuthenticated(ctx, sourceBudget)
-	if limitErr := handler.enforceAdmittedRateLimit(ctx, browser, continuationBudget{
+	if session.IsAPIKey() {
+		if id, ok := session.APIKeyID(); ok {
+			apiKeyID = id.String()
+		}
+		if apiKeyErr := handler.enforceAPIKeyAdmission(ctx, response, request, browser, session); apiKeyErr != nil {
+			resultCode = apiKeyErr.Code
+			writeManagementError(ctx, handler.logger, response, correlationID, *apiKeyErr)
+			return
+		}
+		ctx = accountsession.WithActorCredential(ctx, session)
+		request = request.WithContext(ctx)
+	} else if limitErr := handler.enforceAdmittedRateLimit(ctx, browser, continuationBudget{
 		response: response, kind: ratelimit.SubjectAccountSession, raw: session.ID().String(), policy: handler.sessionPolicy,
 	}); limitErr != nil {
 		resultCode = limitErr.Code
@@ -1217,7 +1266,11 @@ func (handler *ManagementHandler) authenticate(
 		len(values[0]) <= len("Bearer ") || strings.TrimSpace(values[0]) != values[0] {
 		return accountsession.Session{}, accountsession.ErrUnauthenticated
 	}
-	token, err := accountsession.ParseToken(strings.TrimPrefix(values[0], "Bearer "))
+	rawToken := strings.TrimPrefix(values[0], "Bearer ")
+	if apikey.HasTokenPrefix(rawToken) {
+		return handler.authenticateAPIKey(ctx, rawToken)
+	}
+	token, err := accountsession.ParseToken(rawToken)
 	if err != nil {
 		return accountsession.Session{}, accountsession.ErrUnauthenticated
 	}

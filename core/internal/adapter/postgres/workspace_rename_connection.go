@@ -9,7 +9,7 @@ import (
 type pgxWorkspaceRenameDatabase struct{ pool *pgxpool.Pool }
 
 func (database pgxWorkspaceRenameDatabase) Begin(ctx context.Context) (accountSessionTransaction, error) {
-	tx, err := database.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite})
+	tx, err := beginPoolTxWithActorCredential(ctx, database.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite})
 	if err != nil {
 		return nil, err
 	}

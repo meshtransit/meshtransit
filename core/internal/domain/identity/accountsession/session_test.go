@@ -1,12 +1,14 @@
 package accountsession_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"meshtransit.net/core/internal/domain/deployment"
 	"meshtransit.net/core/internal/domain/identity"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
+	"meshtransit.net/core/internal/domain/publicid"
 	"meshtransit.net/core/internal/domain/workspace"
 )
 
@@ -106,5 +108,89 @@ func validSessionParams(t *testing.T, now time.Time) accountsession.Params {
 		DeploymentRecoveryEpoch:      7,
 		IdleExpiresAt:                now.Add(time.Hour),
 		AbsoluteExpiresAt:            now.Add(8 * time.Hour),
+	}
+}
+
+func TestSessionKindAndActorCredentialContext(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	keyID, err := publicid.Parse("01890f00-0000-7000-8000-000000000901")
+	if err != nil {
+		t.Fatalf("publicid.Parse() error = %v", err)
+	}
+	interactive, err := accountsession.NewSession(validSessionParams(t, now))
+	if err != nil {
+		t.Fatalf("NewSession(interactive) error = %v", err)
+	}
+	if interactive.Kind() != accountsession.KindInteractive || interactive.IsAPIKey() {
+		t.Fatalf("interactive session kind = %q", interactive.Kind())
+	}
+	if _, ok := interactive.APIKeyID(); ok {
+		t.Fatal("interactive session must not expose APIKeyID")
+	}
+	if _, _, ok := accountsession.ActorCredential(accountsession.WithActorCredential(context.Background(), interactive)); ok {
+		t.Fatal("interactive session must not attach actor credential")
+	}
+
+	params := validSessionParams(t, now)
+	params.Kind = accountsession.KindAPIKey
+	params.APIKeyID = keyID
+	params.IdleExpiresAt = params.AbsoluteExpiresAt
+	keySession, err := accountsession.NewSession(params)
+	if err != nil {
+		t.Fatalf("NewSession(api_key) error = %v", err)
+	}
+	gotKeyID, ok := keySession.APIKeyID()
+	if !keySession.IsAPIKey() || !ok || gotKeyID != keyID {
+		t.Fatalf("APIKeyID() = (%v, %t), want (%v, true)", gotKeyID, ok, keyID)
+	}
+	ctx := accountsession.WithActorCredential(context.Background(), keySession)
+	kind, credID, hasCred := accountsession.ActorCredential(ctx)
+	if !hasCred || kind != accountsession.KindAPIKey || credID != keyID {
+		t.Fatalf("ActorCredential() = (%q, %v, %t)", kind, credID, hasCred)
+	}
+	cleared := accountsession.WithActorCredential(ctx, interactive)
+	if _, _, stillHas := accountsession.ActorCredential(cleared); stillHas {
+		t.Fatal("WithActorCredential(interactive) did not clear stale API key credential")
+	}
+}
+
+func TestSessionRejectsInvalidKinds(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	keyID, _ := publicid.Parse("01890f00-0000-7000-8000-000000000902")
+	tests := []struct {
+		name   string
+		mutate func(*accountsession.Params)
+	}{
+		{name: "unknown kind", mutate: func(p *accountsession.Params) { p.Kind = "service" }},
+		{name: "interactive with key id", mutate: func(p *accountsession.Params) { p.APIKeyID = keyID }},
+		{name: "api key without key id", mutate: func(p *accountsession.Params) {
+			p.Kind = accountsession.KindAPIKey
+			p.IdleExpiresAt = p.AbsoluteExpiresAt
+		}},
+		{name: "api key without workspace", mutate: func(p *accountsession.Params) {
+			p.Kind = accountsession.KindAPIKey
+			p.APIKeyID = keyID
+			p.HasLoginWorkspace = false
+			p.LoginWorkspaceID = workspace.ID{}
+			p.IdleExpiresAt = p.AbsoluteExpiresAt
+		}},
+		{name: "api key idle differs from absolute", mutate: func(p *accountsession.Params) {
+			p.Kind = accountsession.KindAPIKey
+			p.APIKeyID = keyID
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			params := validSessionParams(t, now)
+			tc.mutate(&params)
+			if _, err := accountsession.NewSession(params); err == nil {
+				t.Fatal("NewSession() error = nil, want error")
+			}
+		})
 	}
 }

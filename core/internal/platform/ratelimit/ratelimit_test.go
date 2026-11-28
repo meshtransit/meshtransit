@@ -41,6 +41,17 @@ func TestDigesterSeparatesKindsAndRedactsMaterial(t *testing.T) {
 		change.DigestString() == auth.DigestString() || change.DigestString() == session.DigestString() {
 		t.Fatal("network change budget lost purpose separation")
 	}
+	keySub, err := digester.Subject(SubjectAPIKey, "192.0.2.10")
+	principalSub, err2 := digester.Subject(SubjectAPIKeyPrincipal, "192.0.2.10")
+	workspaceSub, err3 := digester.Subject(SubjectAPIKeyWorkspace, "192.0.2.10")
+	if err != nil || err2 != nil || err3 != nil ||
+		!keySub.IsValid() || !principalSub.IsValid() || !workspaceSub.IsValid() ||
+		keySub.DigestString() == principalSub.DigestString() ||
+		keySub.DigestString() == workspaceSub.DigestString() ||
+		principalSub.DigestString() == workspaceSub.DigestString() ||
+		keySub.DigestString() == session.DigestString() {
+		t.Fatal("API key rate limit subjects lost purpose separation")
+	}
 	if got := fmt.Sprintf("%s|%#v|%s", digester, digester, digester.LogValue().String()); got != "[REDACTED]|ratelimit.Digester([REDACTED])|[REDACTED]" {
 		t.Fatalf("redaction = %q", got)
 	}

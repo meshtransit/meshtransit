@@ -30,7 +30,7 @@ func (database pgxPolicyApprovalDatabase) Begin(
 	if readOnly {
 		accessMode = pgx.ReadOnly
 	}
-	transaction, err := database.pool.BeginTx(ctx, pgx.TxOptions{
+	transaction, err := beginPoolTxWithActorCredential(ctx, database.pool, pgx.TxOptions{
 		IsoLevel: pgx.ReadCommitted, AccessMode: accessMode,
 	})
 	if err != nil {

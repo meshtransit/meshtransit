@@ -106,22 +106,26 @@ const (
 	postgresOperationNodeKeyRotationCommit     postgresOperation = "node_key_rotation_commit"
 	postgresOperationNodeKeyRotationRollback   postgresOperation = "node_key_rotation_rollback"
 	postgresOperationAccountSessionResolve     postgresOperation = "account_session_resolve"
-	postgresOperationAccountSessionScopes      postgresOperation = "account_session_scopes"
-	postgresOperationConsoleDeviceInventory    postgresOperation = "console_device_inventory"
-	postgresOperationDeviceDistribution        postgresOperation = "device_distribution"
-	postgresOperationRelayRevocations          postgresOperation = "relay_revocations"
-	postgresOperationAccessGraphHistory        postgresOperation = "access_graph_history"
-	postgresOperationEnforcementHistory        postgresOperation = "enforcement_history"
-	postgresOperationMTCPTimestamp             postgresOperation = "mtcp_timestamp"
-	postgresOperationActivePolicyRead          postgresOperation = "active_policy_read"
-	postgresOperationAccountSessionCaps        postgresOperation = "account_session_capabilities"
-	postgresOperationAccountSessionLogout      postgresOperation = "account_session_logout"
-	postgresOperationOutboxBacklog             postgresOperation = "outbox_backlog"
-	postgresOperationOutboxClaim               postgresOperation = "outbox_claim"
-	postgresOperationOutboxLoadRevision        postgresOperation = "outbox_load_revision"
-	postgresOperationOutboxMarkDelivered       postgresOperation = "outbox_mark_delivered"
-	postgresOperationOutboxRetry               postgresOperation = "outbox_retry"
-	postgresOperationOperatorStepCheck         postgresOperation = "operator_step_check"
+	// #nosec G101 -- metric operation label, not a credential.
+	postgresOperationAPIKeyResolve postgresOperation = "api_key_resolve"
+	// #nosec G101 -- metric operation label, not a credential.
+	postgresOperationAPIKeyTouchUsage       postgresOperation = "api_key_touch_usage"
+	postgresOperationAccountSessionScopes   postgresOperation = "account_session_scopes"
+	postgresOperationConsoleDeviceInventory postgresOperation = "console_device_inventory"
+	postgresOperationDeviceDistribution     postgresOperation = "device_distribution"
+	postgresOperationRelayRevocations       postgresOperation = "relay_revocations"
+	postgresOperationAccessGraphHistory     postgresOperation = "access_graph_history"
+	postgresOperationEnforcementHistory     postgresOperation = "enforcement_history"
+	postgresOperationMTCPTimestamp          postgresOperation = "mtcp_timestamp"
+	postgresOperationActivePolicyRead       postgresOperation = "active_policy_read"
+	postgresOperationAccountSessionCaps     postgresOperation = "account_session_capabilities"
+	postgresOperationAccountSessionLogout   postgresOperation = "account_session_logout"
+	postgresOperationOutboxBacklog          postgresOperation = "outbox_backlog"
+	postgresOperationOutboxClaim            postgresOperation = "outbox_claim"
+	postgresOperationOutboxLoadRevision     postgresOperation = "outbox_load_revision"
+	postgresOperationOutboxMarkDelivered    postgresOperation = "outbox_mark_delivered"
+	postgresOperationOutboxRetry            postgresOperation = "outbox_retry"
+	postgresOperationOperatorStepCheck      postgresOperation = "operator_step_check"
 )
 
 var (
@@ -214,6 +218,8 @@ var (
 		postgresOperationNodeKeyRotationCommit,
 		postgresOperationNodeKeyRotationRollback,
 		postgresOperationAccountSessionResolve,
+		postgresOperationAPIKeyResolve,
+		postgresOperationAPIKeyTouchUsage,
 		postgresOperationAccountSessionScopes,
 		postgresOperationConsoleDeviceInventory,
 		postgresOperationDeviceDistribution,
@@ -551,6 +557,8 @@ func (operation postgresOperation) validForRole(role PoolRole) bool {
 			operation == postgresOperationNodeKeyRotationCommit ||
 			operation == postgresOperationNodeKeyRotationRollback ||
 			operation == postgresOperationAccountSessionResolve ||
+			operation == postgresOperationAPIKeyResolve ||
+			operation == postgresOperationAPIKeyTouchUsage ||
 			operation == postgresOperationAccountSessionScopes ||
 			operation == postgresOperationConsoleDeviceInventory ||
 			operation == postgresOperationDeviceDistribution ||

@@ -64,9 +64,21 @@ func (id IdentitySubjectID) String() string { return publicid.ID(id).String() }
 // IsValid reports whether the identity-subject ID is valid.
 func (id IdentitySubjectID) IsValid() bool { return publicid.ID(id).IsValid() }
 
+// Kind distinguishes interactive human sessions from personal API key sessions.
+type Kind string
+
+const (
+	// KindInteractive is a normal human Account Session.
+	KindInteractive Kind = "interactive"
+	// KindAPIKey is a long-lived personal API key session bound to one Workspace.
+	KindAPIKey Kind = "api_key"
+)
+
 // Params contains validated durable fields returned by Account Session authority.
 type Params struct {
 	ID                           ID
+	Kind                         Kind
+	APIKeyID                     publicid.ID
 	DeploymentID                 deployment.ID
 	PrincipalID                  identity.PrincipalID
 	IdentitySubjectID            IdentitySubjectID
@@ -84,9 +96,11 @@ type Params struct {
 	AbsoluteExpiresAt            time.Time
 }
 
-// Session is immutable authenticated human-session authority.
+// Session is immutable authenticated Account Session or API key authority.
 type Session struct {
 	id                           ID
+	kind                         Kind
+	apiKeyID                     publicid.ID
 	deploymentID                 deployment.ID
 	principalID                  identity.PrincipalID
 	identitySubjectID            IdentitySubjectID
@@ -106,8 +120,14 @@ type Session struct {
 
 // NewSession validates and defensively copies resolved Account Session authority.
 func NewSession(params Params) (Session, error) {
+	kind := params.Kind
+	if kind == "" {
+		kind = KindInteractive
+	}
 	session := Session{
 		id:                           params.ID,
+		kind:                         kind,
+		apiKeyID:                     params.APIKeyID,
 		deploymentID:                 params.DeploymentID,
 		principalID:                  params.PrincipalID,
 		identitySubjectID:            params.IdentitySubjectID,
@@ -132,6 +152,20 @@ func NewSession(params Params) (Session, error) {
 
 // ID returns the Account Session public ID.
 func (session Session) ID() ID { return session.id }
+
+// Kind returns whether this authority came from an interactive session or an API key.
+func (session Session) Kind() Kind { return session.kind }
+
+// IsAPIKey reports whether this authority represents a personal API key.
+func (session Session) IsAPIKey() bool { return session.kind == KindAPIKey }
+
+// APIKeyID returns the API key public ID when Kind is KindAPIKey.
+func (session Session) APIKeyID() (publicid.ID, bool) {
+	if session.kind != KindAPIKey || !session.apiKeyID.IsValid() {
+		return publicid.ID{}, false
+	}
+	return session.apiKeyID, true
+}
 
 // DeploymentID returns the exact Deployment boundary.
 func (session Session) DeploymentID() deployment.ID { return session.deploymentID }
@@ -199,7 +233,15 @@ func (session Session) IsValid() bool {
 		!validACR(session.acr) || !validAMR(session.amr) {
 		return false
 	}
-	return true
+	switch session.kind {
+	case KindInteractive:
+		return session.apiKeyID == (publicid.ID{})
+	case KindAPIKey:
+		return session.apiKeyID.IsValid() && session.hasLoginWorkspace &&
+			session.idleExpiresAt.Equal(session.absoluteExpiresAt)
+	default:
+		return false
+	}
 }
 
 // IsActiveAt applies the exclusive session-expiry contract at one decision time.

@@ -61,6 +61,7 @@ type APIConfig struct {
 	TLSCertificateFile    TrustFile
 	TLSPrivateKeyFile     PrivateKeyFile
 	AccountSessionDigest  AccountSessionDigestConfig
+	APIKeyDigest          *APIKeyDigestConfig
 	IdempotencyDigest     IdempotencyDigestConfig
 	RateLimitDigest       RateLimitDigestConfig
 	TrustedProxyPrefixes  []netip.Prefix
@@ -129,6 +130,10 @@ func loadAPIConfig(lookup LookupFunc) (APIConfig, error) {
 	}
 	if previous != nil && previous.MaterialFile.path == active.MaterialFile.path {
 		return APIConfig{}, settingError(envAPIAccountSessionDigestPreviousKeyFile)
+	}
+	apiKeyDigest, err := loadAPIKeyDigestConfig(lookup)
+	if err != nil {
+		return APIConfig{}, err
 	}
 
 	idempotencyKeyIDValue, err := requiredValue(
@@ -211,6 +216,7 @@ func loadAPIConfig(lookup LookupFunc) (APIConfig, error) {
 		TLSCertificateFile:   TrustFile{path: certificatePath},
 		TLSPrivateKeyFile:    PrivateKeyFile{path: privateKeyPath},
 		AccountSessionDigest: AccountSessionDigestConfig{Active: active, Previous: previous},
+		APIKeyDigest:         apiKeyDigest,
 		IdempotencyDigest: IdempotencyDigestConfig{
 			ID: idempotencyKeyID, MaterialFile: SecretFile{path: idempotencyKeyPath},
 		},
@@ -366,6 +372,7 @@ func validateAPISecretOwnership(config APIConfig) error {
 			path    string
 		}{setting: envAPIAccountSessionDigestPreviousKeyFile, path: config.AccountSessionDigest.Previous.MaterialFile.path})
 	}
+	paths = appendAPIKeyDigestSecretPaths(paths, config.APIKeyDigest)
 	seen := make(map[string]string, len(paths))
 	for _, candidate := range paths {
 		if _, exists := seen[candidate.path]; exists {
@@ -395,6 +402,7 @@ func validateAPIExternalSecretOwnership(
 			path    string
 		}{setting: envAPIAccountSessionDigestPreviousKeyFile, path: api.AccountSessionDigest.Previous.MaterialFile.path})
 	}
+	apiSecrets = appendAPIKeyDigestSecretPaths(apiSecrets, api.APIKeyDigest)
 	externalSecrets := make([]string, 0, 4)
 	if control != nil {
 		externalSecrets = append(externalSecrets, control.TLSPrivateKeyFile.path, control.NoisePrivateKeyFile.path)

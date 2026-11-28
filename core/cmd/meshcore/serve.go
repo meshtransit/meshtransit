@@ -509,7 +509,9 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 			managementServer, managementMetrics, composeErr = composeManagementAPIWithKeys(
 				managementCompositionOptions{
 					API: *processConfig.API, Keys: privateFactory.managementKeys,
-					DNSSuffix: processConfig.DNSSuffix, EnrollmentKeys: enrollmentKeys,
+					DeploymentID:  privateProfile.Route().DeploymentID(),
+					RecoveryEpoch: privateProfile.Route().RecoveryEpoch(),
+					DNSSuffix:     processConfig.DNSSuffix, EnrollmentKeys: enrollmentKeys,
 					KubernetesClusters: kubernetesClusters,
 					SubnetRoutes:       processConfig.SubnetRoutes, ExitNodes: processConfig.ExitNodes,
 					KubernetesClusteredProfiles: processConfig.KubernetesClusteredProfiles,
