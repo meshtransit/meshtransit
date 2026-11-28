@@ -12,12 +12,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	postgresadapter "meshtransit.net/core/internal/adapter/postgres"
+	"meshtransit.net/core/internal/domain/audit/history"
 	"meshtransit.net/core/internal/domain/identity"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
 	"meshtransit.net/core/internal/domain/identity/apikey"
 	"meshtransit.net/core/internal/domain/identity/oidcauth"
+	"meshtransit.net/core/internal/domain/network"
+	"meshtransit.net/core/internal/domain/networksummary"
+	"meshtransit.net/core/internal/domain/node/inventory"
 	"meshtransit.net/core/internal/domain/publicid"
 	"meshtransit.net/core/internal/domain/workspace"
+	"meshtransit.net/core/internal/domain/workspace/roles"
 )
 
 type apiKeyManagementFixture struct {
@@ -67,6 +72,7 @@ WHERE session.public_id = $1::UUID`, session.ID().String()).Scan(&latest); err !
 	keySession := f.authenticate(ctx, t, created.Token, true)
 	f.listAndRead(ctx, t, created.Key.ID)
 	f.refusals(ctx, t, created.Key.ID)
+	assertKeyReadsMatchItsPerson(ctx, t, admin, runtimePool, session, keySession, wsID)
 	f.revokeItself(ctx, t, keySession, created)
 }
 
@@ -242,5 +248,82 @@ func (f apiKeyManagementFixture) refusals(ctx context.Context, t *testing.T, key
 	}
 	if key, err := f.manager.Read(ctx, f.session, f.ws, keyID); err != nil || key.State != apikey.StateActive {
 		t.Fatalf("refusals changed the key: %+v, %v", key, err)
+	}
+}
+
+// assertKeyReadsMatchItsPerson calls the reads first opened to keys through
+// their stores, as the person and as the person's key: the key answers
+// exactly what the person may read with read permissions (success or the
+// same refusal, the same number of items), in the key's own Workspace.
+func assertKeyReadsMatchItsPerson(ctx context.Context, t *testing.T, admin *pgx.Conn,
+	runtimePool *postgresadapter.Pool, person, key accountsession.Session, wsID workspace.ID,
+) {
+	t.Helper()
+	var networkText string
+	if err := admin.QueryRow(ctx, `SELECT network.public_id::TEXT FROM mesh.network AS network
+JOIN mesh.workspace AS workspace ON workspace.id = network.workspace_id
+WHERE workspace.public_id = $1::UUID AND network.state = 'active' ORDER BY network.public_id LIMIT 1`,
+		wsID.String()).Scan(&networkText); err != nil {
+		t.Fatalf("a Network of the key's Workspace: %v", err)
+	}
+	networkID, _ := network.ParseID(networkText)
+	scope, err := network.NewScope(wsID, networkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := keyReadProbes(t, runtimePool, wsID, scope)
+	succeeded := 0
+	for name, read := range reads {
+		personCount, personErr := read(ctx, person)
+		keyCount, keyErr := read(ctx, key)
+		if (personErr == nil) != (keyErr == nil) || personCount != keyCount {
+			t.Errorf("%s: person (%d, %v) and key (%d, %v) differ", name, personCount, personErr, keyCount, keyErr)
+		}
+		if personErr == nil {
+			succeeded++
+		}
+	}
+	if succeeded == 0 {
+		t.Fatal("baseline: the person could read none of the key's operations")
+	}
+}
+
+type keyReadProbe func(context.Context, accountsession.Session) (int, error)
+
+func keyReadProbes(t *testing.T, runtimePool *postgresadapter.Pool, wsID workspace.ID,
+	scope network.Scope) map[string]keyReadProbe {
+	t.Helper()
+	options := postgresadapter.AccountSessionOptions{StatementTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second}
+	devices, err1 := postgresadapter.NewConsoleDeviceInventoryStore(runtimePool, options)
+	summaries, err2 := postgresadapter.NewConsoleNetworkSummaryStore(runtimePool, options)
+	members, err3 := postgresadapter.NewWorkspaceRoleStore(runtimePool, options)
+	networks, err4 := postgresadapter.NewNetworkDeletionStore(runtimePool, options)
+	audit, err5 := postgresadapter.NewAuditHistoryStore(runtimePool, options)
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]keyReadProbe{
+		"Devices": func(ctx context.Context, session accountsession.Session) (int, error) {
+			result, err := devices.ReadDevices(ctx, session, scope, inventory.Query{Limit: 10})
+			return len(result.Devices), err
+		},
+		"Network summaries": func(ctx context.Context, session accountsession.Session) (int, error) {
+			page, err := summaries.ReadPage(ctx, session, wsID, networksummary.PageRequest{Limit: 50})
+			return len(page.Items), err
+		},
+		"Network": func(ctx context.Context, session accountsession.Session) (int, error) {
+			view, err := networks.Read(ctx, session, scope)
+			return int(view.Version), err
+		},
+		"members": func(ctx context.Context, session accountsession.Session) (int, error) {
+			directory, err := members.ListMembers(ctx, roles.ListCommand{Session: session, WorkspaceID: wsID})
+			return len(directory.Members), err
+		},
+		"audit": func(ctx context.Context, session accountsession.Session) (int, error) {
+			now := time.Now().UTC()
+			page, err := audit.List(ctx, session, history.Query{WorkspaceID: wsID, Since: now.Add(-24 * time.Hour),
+				Until: now.Add(time.Hour), PageSize: 100})
+			return len(page.Records), err
+		},
 	}
 }

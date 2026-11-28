@@ -49,7 +49,11 @@ func NewAPIKeyAllowlist(operations []openapi.APIKeyOperation) (*APIKeyAllowlist,
 		}
 		segments := strings.Split(strings.TrimPrefix(op.PathTemplate, "/"), "/")
 		for _, segment := range segments {
-			if segment == "" || segment == "." || segment == ".." {
+			// Every placeholder of an operation open to keys is an ID, so it
+			// matches a canonical public ID only (fail closed otherwise).
+			placeholder := strings.HasPrefix(segment, "{") || strings.HasSuffix(segment, "}")
+			if segment == "" || segment == "." || segment == ".." ||
+				(placeholder && (!strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "_id}"))) {
 				return nil, ErrInvalidManagementHandler
 			}
 		}
@@ -104,6 +108,13 @@ func matchAllowlistSegments(template, actual []string) bool {
 			return false
 		}
 		if len(pattern) > 2 && pattern[0] == '{' && pattern[len(pattern)-1] == '}' {
+			// An ID placeholder takes only a canonical public ID, so a literal
+			// sibling route added later never matches it.
+			if strings.HasSuffix(pattern, "_id}") {
+				if _, ok := canonicalPublicID(segment); !ok {
+					return false
+				}
+			}
 			continue
 		}
 		if pattern != segment {

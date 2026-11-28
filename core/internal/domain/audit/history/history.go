@@ -183,10 +183,13 @@ func (query Query) validFilter() bool {
 type Page struct {
 	Records []audit.Record
 	Actors  map[string]string
-	Next    *Cursor
-	Since   time.Time
-	Until   time.Time
-	ReadAt  time.Time
+	// Credentials names, by event ID, the API key an event was made with;
+	// it is outside the sealed record.
+	Credentials map[string]Credential
+	Next        *Cursor
+	Since       time.Time
+	Until       time.Time
+	ReadAt      time.Time
 }
 
 // Store reads one authorized page on the database clock, filling the
@@ -408,4 +411,11 @@ func (exporter *Exporter) Export(ctx context.Context, session accountsession.Ses
 		}
 		after = page.Next
 	}
+}
+
+// Credential is the API key behind one audit event.
+type Credential struct {
+	Kind string
+	ID   string
+	Name string
 }

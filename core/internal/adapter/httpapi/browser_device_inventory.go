@@ -399,27 +399,13 @@ func (browser *BrowserManagement) readDeviceInventory(ctx context.Context, respo
 		fail(classifyDeviceInventoryError(err))
 		return nil
 	}
-	if page.Scope() != scope || page.Revision() < 1 {
-		fail(internalManagementError())
-		return nil
+	data, next, err := deviceInventoryPageData(page, scope, query, browser.management.dnsSuffix)
+	if errors.Is(err, errDeviceInventoryToken) {
+		return ErrBrowserManagementUnavailable
 	}
-	workspaceCode, networkCode := page.DisplayCodes()
-	zone, err := dnsname.NewZone(workspaceCode, networkCode, browser.management.dnsSuffix)
 	if err != nil {
 		fail(internalManagementError())
 		return nil
-	}
-	data := deviceInventoryData{WorkspaceID: scope.WorkspaceID().String(), NetworkID: scope.NetworkID().String(),
-		Revision: page.Revision(), Devices: make([]deviceInventoryItem, 0, query.Limit)}
-	for _, device := range page.Devices() {
-		data.Devices = append(data.Devices, newDeviceInventoryItem(device, zone))
-	}
-	next := ""
-	if cursor, ok := page.Next(); ok {
-		next, err = encodeDeviceInventoryPageToken(scope, query, cursor)
-		if err != nil {
-			return ErrBrowserManagementUnavailable
-		}
 	}
 	if withStatus {
 		return browser.writeDeviceInventoryStatus(ctx, response, session, scope, page, data, next, fail, correlationID)
@@ -532,10 +518,52 @@ func (browser *BrowserManagement) readDevice(ctx context.Context, response *brow
 		fail(classifyDeviceInventoryError(err))
 		return nil
 	}
-	zone, err := dnsname.NewZone(record.WorkspaceCode, record.NetworkCode, browser.management.dnsSuffix)
-	if err != nil || record.Scope != scope {
+	envelope, err := deviceRecordData(record, scope, browser.management.dnsSuffix, correlationID)
+	if err != nil {
 		fail(internalManagementError())
 		return nil
+	}
+	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, envelope)
+	return nil
+}
+
+// errDeviceInventoryToken reports a page token that could not be encoded.
+var errDeviceInventoryToken = errors.New("httpapi: Device inventory page token")
+
+// deviceInventoryPageData is one inventory page as both the Console and the
+// bearer API answer it, with the token of the next page ("" for the last).
+func deviceInventoryPageData(page inventory.Page, scope network.Scope, query inventory.Query,
+	suffix dnsname.Suffix) (deviceInventoryData, string, error) {
+	if page.Scope() != scope || page.Revision() < 1 {
+		return deviceInventoryData{}, "", errors.New("httpapi: Device inventory page out of scope")
+	}
+	workspaceCode, networkCode := page.DisplayCodes()
+	zone, err := dnsname.NewZone(workspaceCode, networkCode, suffix)
+	if err != nil {
+		return deviceInventoryData{}, "", err
+	}
+	data := deviceInventoryData{WorkspaceID: scope.WorkspaceID().String(), NetworkID: scope.NetworkID().String(),
+		Revision: page.Revision(), Devices: make([]deviceInventoryItem, 0, query.Limit)}
+	for _, device := range page.Devices() {
+		data.Devices = append(data.Devices, newDeviceInventoryItem(device, zone))
+	}
+	next := ""
+	if cursor, ok := page.Next(); ok {
+		next, err = encodeDeviceInventoryPageToken(scope, query, cursor)
+		if err != nil {
+			return deviceInventoryData{}, "", errors.Join(errDeviceInventoryToken, err)
+		}
+	}
+	return data, next, nil
+}
+
+// deviceRecordData is one Device as both the Console and the bearer API
+// answer it.
+func deviceRecordData(record inventory.Record, scope network.Scope, suffix dnsname.Suffix,
+	correlationID string) (deviceRecordEnvelope, error) {
+	zone, err := dnsname.NewZone(record.WorkspaceCode, record.NetworkCode, suffix)
+	if err != nil || record.Scope != scope {
+		return deviceRecordEnvelope{}, errors.Join(errors.New("httpapi: Device record out of scope"), err)
 	}
 	var envelope deviceRecordEnvelope
 	envelope.Data.WorkspaceID, envelope.Data.NetworkID = scope.WorkspaceID().String(), scope.NetworkID().String()
@@ -550,6 +578,5 @@ func (browser *BrowserManagement) readDevice(ctx context.Context, response *brow
 		envelope.Data.Addresses[index] = address.String()
 	}
 	envelope.CorrelationID = correlationID
-	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, envelope)
-	return nil
+	return envelope, nil
 }

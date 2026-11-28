@@ -119,7 +119,11 @@ func TestAPIKeyAllowlistOfTheCompiledContract(t *testing.T) {
 	for _, op := range ops {
 		got = append(got, op.OperationID)
 	}
-	want := []string{"revokeAPIKey"}
+	want := []string{
+		"revokeAPIKey", "listWorkspaceAuditEvents", "listWorkspaceMembers", "listConsoleNetworkSummaries",
+		"getConsoleNetwork", "listAccessGraph", "explainActivePolicy", "listConsoleDevices", "getConsoleDevice",
+		"getActivePolicy",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("operations open to API keys = %v, want %v", got, want)
 	}

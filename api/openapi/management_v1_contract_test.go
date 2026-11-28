@@ -93,9 +93,11 @@ func TestManagementV1MutationContracts(t *testing.T) {
 	if !ok || explainOperation.Post.OperationID != "explainActivePolicy" {
 		t.Fatalf("Policy explanation operation = %+v, found=%t", explainOperation.Post, ok)
 	}
-	if len(explainOperation.Post.Security) != 1 ||
-		explainOperation.Post.Security[0]["accountSessionBearer"] == nil {
-		t.Fatal("Policy explanation does not require Account Session bearer authentication")
+	// V1-80: an Account Session or, as a marked operation, a personal API key.
+	if len(explainOperation.Post.Security) != 2 ||
+		explainOperation.Post.Security[0]["accountSessionBearer"] == nil ||
+		explainOperation.Post.Security[1]["apiKeyBearer"] == nil {
+		t.Fatal("Policy explanation does not require Account Session or API key bearer authentication")
 	}
 	// 404 and 409: a Kubernetes cluster asked about is unknown or has no
 	// active replica (K1d d4c).

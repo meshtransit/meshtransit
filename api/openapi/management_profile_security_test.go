@@ -98,7 +98,7 @@ func profileOperation(profile map[string]any, path, method string) map[string]an
 
 func TestComposeConsoleManagementDocumentRejectsProfileDrift(t *testing.T) {
 	t.Parallel()
-	const read = "/api/v1/workspaces/{workspace_id}/members"
+	const read = "/api/v1/workspaces/{workspace_id}/invitations"
 	const change = "/api/v1/workspaces/{workspace_id}/role-assignments"
 	cookie := []any{map[string]any{"accountSessionCookie": []any{}}}
 	for _, test := range []struct {

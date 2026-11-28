@@ -311,6 +311,8 @@ func managementRouteCatalogEntries(ws, netID, id string) []routeCatalogEntry {
 		{parser: "parseResourceSharingPath", method: http.MethodGet, path: netBase + "/share-offers"},
 		{parser: "parseWorkspaceRolePath", method: http.MethodGet, path: wsBase + "/members"},
 		{parser: "parseAPIKeyPath", method: http.MethodGet, path: wsBase + "/api-keys"},
+		{parser: "parseDeviceReadPath", method: http.MethodGet, path: netBase + "/devices"},
+		{parser: "parseDeviceReadPath", method: http.MethodGet, path: netBase + "/devices/" + id},
 		{parser: "parseAPIKeyPath", method: http.MethodDelete, path: wsBase + "/api-keys/" + id},
 		{parser: "parseAPIKeyPath", method: http.MethodGet, path: wsBase + "/members/" + id + "/api-keys"},
 		{parser: "isWorkspaceCollectionPath", method: http.MethodPost, path: "/api/v1/workspaces"},
@@ -538,5 +540,42 @@ func TestAPIKeyAllowlistRejectsTraversalAndEncodedSeparators(t *testing.T) {
 		Method: http.MethodGet, PathTemplate: "/api/v1/workspaces/{workspace_id}/", OperationID: "trailingSlash",
 	}}); err == nil {
 		t.Fatal("NewAPIKeyAllowlist() accepted trailing-slash empty segment")
+	}
+}
+
+// An ID placeholder matches only a canonical public ID: a literal sibling
+// such as /devices/summary never inherits the item's mark.
+func TestAPIKeyAllowlistIDPlaceholdersTakeIDs(t *testing.T) {
+	t.Parallel()
+	allowlist, err := NewAPIKeyAllowlist([]openapi.APIKeyOperation{{
+		Method: http.MethodGet, OperationID: "getConsoleDevice",
+		PathTemplate: "/api/v1/workspaces/{workspace_id}/networks/{network_id}/devices/{device_id}",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/workspaces/" + managementWorkspaceID() + "/networks/" + managementNetworkID() + "/devices/"
+	if !allowlist.Allows(http.MethodGet, base+managementDeviceID()) {
+		t.Fatal("baseline: the marked item is refused")
+	}
+	for _, segment := range []string{"summary", strings.ToUpper(managementDeviceID()), "01890f00-0000-4000-8000-000000000301"} {
+		if allowlist.Allows(http.MethodGet, base+segment) {
+			t.Errorf("placeholder matched %q", segment)
+		}
+	}
+}
+
+// A placeholder that is not an ID cannot be opened to keys.
+func TestAPIKeyAllowlistRefusesNonIDPlaceholders(t *testing.T) {
+	t.Parallel()
+	for _, template := range []string{
+		"/api/v1/workspaces/{workspace_id}/networks/{network_id}/resources/{resource_id}/actions/{lifecycle_action}",
+		"/api/v1/workspaces/{workspace_id}/x/{name}",
+		"/api/v1/workspaces/{workspace_id}/x/prefix{key_id}",
+	} {
+		if _, err := NewAPIKeyAllowlist([]openapi.APIKeyOperation{{Method: http.MethodGet, PathTemplate: template,
+			OperationID: "op"}}); !errors.Is(err, ErrInvalidManagementHandler) {
+			t.Errorf("%s compiled: %v", template, err)
+		}
 	}
 }

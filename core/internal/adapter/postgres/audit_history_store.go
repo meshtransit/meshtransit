@@ -22,7 +22,8 @@ import (
 // and payload text are each at most 16 KiB, plus record fields and names.
 const maximumAuditHistoryPageBytes = 8 << 20
 
-const listWorkspaceAuditEventsSQL = `SELECT mesh_ops.list_workspace_audit_events_v1(` + sessionArguments + `,
+// Schema 325: v2 adds the page's API key credentials beside the records.
+const listWorkspaceAuditEventsSQL = `SELECT mesh_ops.list_workspace_audit_events_v2(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::TIMESTAMPTZ,$13::TIMESTAMPTZ,$14::TEXT[],$15::UUID,$16::UUID,NULLIF($17::TEXT,''),
  NULLIF($18::TEXT,''),NULLIF($19::TEXT,''),$20::UUID,$21::UUID,$22::TIMESTAMPTZ,$23::UUID,$24::INTEGER)::TEXT`
 
@@ -63,7 +64,7 @@ func (store *AuditHistoryStore) List(ctx context.Context, session accountsession
 		!session.IsValid() || !query.IsValidRequest() {
 		return history.Page{}, history.ErrInvalid
 	}
-	return store.read(ctx, query.WorkspaceID.String(), query.NetworkID, query.PageSize,
+	return store.read(ctx, true, query.WorkspaceID.String(), query.NetworkID, query.PageSize,
 		func(now time.Time) (string, []any, time.Time, time.Time, error) {
 			resolved := query.WithDefaultWindow(now)
 			if !resolved.IsValid() {
@@ -90,7 +91,7 @@ func (store *AuditHistoryStore) ExportChunk(ctx context.Context, session account
 		at, id := after.OccurredAt, after.EventID.String()
 		cursorAt, cursorID = &at, &id
 	}
-	return store.read(ctx, query.WorkspaceID.String(), query.NetworkID, limit,
+	return store.read(ctx, false, query.WorkspaceID.String(), query.NetworkID, limit,
 		func(now time.Time) (string, []any, time.Time, time.Time, error) {
 			resolved := query.WithDefaultWindow(now)
 			if !resolved.IsValid() {
@@ -106,7 +107,9 @@ func (store *AuditHistoryStore) ExportChunk(ctx context.Context, session account
 // read runs one audit read in a short transaction. A Network filter binds
 // that exact Network scope first, so Network-bound roles can read it. The
 // read's window defaults come from the transaction's database time.
-func (store *AuditHistoryStore) read(ctx context.Context, workspaceID string, networkID network.ID, limit int,
+// read runs one page read; withCredentials is the list's v2 page, which
+// always names its API key credentials (an export chunk has none).
+func (store *AuditHistoryStore) read(ctx context.Context, withCredentials bool, workspaceID string, networkID network.ID, limit int,
 	prepare auditHistoryRead) (_ history.Page, resultErr error) {
 	tx, err := store.database.Begin(ctx)
 	if err != nil || tx == nil {
@@ -145,7 +148,7 @@ func (store *AuditHistoryStore) read(ctx context.Context, workspaceID string, ne
 	if encoded == nil {
 		return history.Page{}, history.ErrForbidden
 	}
-	page, err := decodeAuditHistoryPage([]byte(*encoded), limit)
+	page, err := decodeAuditHistoryPage([]byte(*encoded), limit, withCredentials)
 	if err != nil {
 		return history.Page{}, err
 	}
@@ -180,12 +183,19 @@ func optionalUUIDText(id publicid.ID) *string {
 }
 
 type auditHistoryPageRecord struct {
-	Records []audit.Record    `json:"records"`
-	HasMore *bool             `json:"has_more"`
-	Actors  map[string]string `json:"actors"`
+	Records     []audit.Record                   `json:"records"`
+	HasMore     *bool                            `json:"has_more"`
+	Actors      map[string]string                `json:"actors"`
+	Credentials map[string]auditCredentialRecord `json:"credentials"`
 }
 
-func decodeAuditHistoryPage(encoded []byte, pageSize int) (history.Page, error) {
+type auditCredentialRecord struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func decodeAuditHistoryPage(encoded []byte, pageSize int, withCredentials bool) (history.Page, error) {
 	if len(encoded) == 0 || len(encoded) > maximumAuditHistoryPageBytes {
 		return history.Page{}, history.ErrInvalid
 	}
@@ -194,7 +204,8 @@ func decodeAuditHistoryPage(encoded []byte, pageSize int) (history.Page, error) 
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 	if err := decoder.Decode(&record); err != nil || record.HasMore == nil || record.Records == nil ||
-		record.Actors == nil || len(record.Records) > pageSize || (*record.HasMore && len(record.Records) != pageSize) {
+		record.Actors == nil || (record.Credentials == nil) == withCredentials || len(record.Records) > pageSize ||
+		(*record.HasMore && len(record.Records) != pageSize) {
 		return history.Page{}, history.ErrInvalid
 	}
 	var extra any
@@ -211,7 +222,11 @@ func decodeAuditHistoryPage(encoded []byte, pageSize int) (history.Page, error) 
 			return history.Page{}, history.ErrInvalid
 		}
 	}
-	page := history.Page{Records: record.Records, Actors: record.Actors}
+	credentials, ok := auditPageCredentials(record)
+	if !ok {
+		return history.Page{}, history.ErrInvalid
+	}
+	page := history.Page{Records: record.Records, Actors: record.Actors, Credentials: credentials}
 	if *record.HasMore {
 		last := record.Records[len(record.Records)-1]
 		occurred, err := time.Parse(audit.RecordTimeLayout, last.EventTime)
@@ -256,4 +271,23 @@ func auditHistoryError(err error) error {
 		return history.ErrForbidden
 	}
 	return errors.Join(history.ErrUnavailable, err)
+}
+
+// auditPageCredentials checks each credential names an API key behind one of
+// the page's own events.
+func auditPageCredentials(record auditHistoryPageRecord) (map[string]history.Credential, bool) {
+	events := make(map[string]bool, len(record.Records))
+	for _, item := range record.Records {
+		events[item.EventID] = true
+	}
+	credentials := make(map[string]history.Credential, len(record.Credentials))
+	for eventID, credential := range record.Credentials {
+		parsed, err := publicid.Parse(credential.ID)
+		if !events[eventID] || credential.Kind != "api_key" || err != nil || parsed.String() != credential.ID ||
+			credential.Name == "" || len(credential.Name) > 256 {
+			return nil, false
+		}
+		credentials[eventID] = history.Credential{Kind: credential.Kind, ID: credential.ID, Name: credential.Name}
+	}
+	return credentials, true
 }

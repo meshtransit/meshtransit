@@ -149,6 +149,10 @@ func composeManagementAPIWithKeys(
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
 	}
+	reads, err := composeManagementReads(runtimePool)
+	if err != nil {
+		return nil, nil, errors.Join(errInvalidManagementComposition, err)
+	}
 	var apiKeys httpapi.APIKeyAuthenticator
 	if apiConfig.APIKeyDigest != nil {
 		apiKeys, err = composeAPIKeyService(options.DeploymentID, options.RecoveryEpoch, apiConfig.APIKeyDigest, runtimePool)
@@ -492,6 +496,12 @@ func composeManagementAPIWithKeys(
 		EnrollmentKeys:        options.EnrollmentKeys,
 		KubernetesClusters:    options.KubernetesClusters,
 		APIKeyManagement:      apiKeyManagement,
+		DeviceInventory:       reads.devices,
+		NetworkSummaries:      reads.summaries,
+		NetworkDeletion:       reads.networks,
+		WorkspaceRoles:        reads.members,
+		AuditHistory:          reads.auditTrail,
+		BearerDocumentOnly:    true,
 	})
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)

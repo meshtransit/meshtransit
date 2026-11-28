@@ -133,11 +133,13 @@ func parseAuditEventListQuery(raw string, workspaceID workspace.ID) (history.Que
 
 type auditEventListResponse struct {
 	Data struct {
-		Records       []audit.Record    `json:"records"`
-		Actors        map[string]string `json:"actors"`
-		NextPageToken *string           `json:"next_page_token"`
-		Since         string            `json:"since"`
-		Until         string            `json:"until"`
+		Records []audit.Record    `json:"records"`
+		Actors  map[string]string `json:"actors"`
+		// Credentials names the API key behind an event, by event ID.
+		Credentials   map[string]auditCredentialBody `json:"credentials"`
+		NextPageToken *string                        `json:"next_page_token"`
+		Since         string                         `json:"since"`
+		Until         string                         `json:"until"`
 	} `json:"data"`
 	CorrelationID string `json:"correlation_id"`
 }
@@ -171,6 +173,10 @@ func (handler *ManagementHandler) listAuditEvents(ctx context.Context, response 
 	if output.Data.Actors == nil {
 		output.Data.Actors = map[string]string{}
 	}
+	output.Data.Credentials = make(map[string]auditCredentialBody, len(page.Credentials))
+	for eventID, credential := range page.Credentials {
+		output.Data.Credentials[eventID] = auditCredentialBody(credential)
+	}
 	if page.Next != nil {
 		token := page.Next.Token()
 		output.Data.NextPageToken = &token
@@ -194,4 +200,10 @@ func classifyAuditHistoryError(err error) managementError {
 		return managementError{Status: http.StatusServiceUnavailable, Code: "temporarily_unavailable",
 			Message: "Activity is temporarily unavailable", Retryable: true}
 	}
+}
+
+type auditCredentialBody struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }

@@ -350,6 +350,12 @@ type ManagementHandlerOptions struct {
 	// APIKeyManagement creates (Console only), lists, reads and revokes
 	// personal API keys; nil reports 503.
 	APIKeyManagement APIKeyManager
+	// DeviceInventory serves the bearer API's Device reads (the Console has
+	// its own); nil reports them unavailable.
+	DeviceInventory SessionDeviceInventory
+	// BearerDocumentOnly answers 404 on the bearer entry point (ServeHTTP)
+	// for the routes only the Console uses: the public bearer server sets it.
+	BearerDocumentOnly bool
 	// Invitations invite people by email; nil answers 503.
 	Invitations               InvitationManager
 	PolicyApprovals           PolicyApprovalWorkflow
@@ -433,6 +439,8 @@ type ManagementHandler struct {
 	networkMembers            NetworkMemberManager
 	enrollmentKeys            EnrollmentKeyManager
 	apiKeyManager             APIKeyManager
+	deviceInventory           SessionDeviceInventory
+	bearerDocumentOnly        bool
 	invitations               InvitationManager
 	policyApprovals           PolicyApprovalWorkflow
 	policyApprovalCatalog     PolicyApprovalCatalog
@@ -552,6 +560,8 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 		networkMembers:            options.NetworkMembers,
 		enrollmentKeys:            options.EnrollmentKeys,
 		apiKeyManager:             options.APIKeyManagement,
+		deviceInventory:           options.DeviceInventory,
+		bearerDocumentOnly:        options.BearerDocumentOnly,
 		invitations:               options.Invitations,
 		policyApprovals:           options.PolicyApprovals,
 		policyApprovalCatalog:     options.PolicyApprovalCatalog,
@@ -680,6 +690,9 @@ func (handler *ManagementHandler) serveHTTP(
 	networkMemberPathValue, networkMemberMatched := parseNetworkMemberPath(request)
 	enrollmentKeyPathValue, enrollmentKeyMatched := parseEnrollmentKeyPath(request)
 	apiKeyPathValue, apiKeyMatched := parseAPIKeyPath(request)
+	deviceReadPathValue, deviceReadMatched := parseDeviceReadPath(request)
+	// GET of one Device is a read, never the rename path's 405.
+	deviceLifecycleMatched = deviceLifecycleMatched && !deviceReadMatched
 	invitationPathValue, invitationMatched := parseInvitationPath(request)
 	if !deviceMatched && !policyMatched && !policySimulationMatched && !policyApprovalMatched &&
 		!accessGraphMatched && !accessGraphListMatched && !resourceMatched && !sharingMatched && !policyReadMatched && !policyKubernetesAccessMatched && !workspaceRenameMatched &&
@@ -688,7 +701,7 @@ func (handler *ManagementHandler) serveHTTP(
 		!auditExportMatched && !guardrailMatched && !interchangeMatched && !connectionLogMatched && !deviceGroupMatched && !siteMatched && !exitPoolMatched &&
 		!kubernetesMatched && !dnsZoneMatched && !identityCatalogMatched &&
 		!deviceLifecycleMatched && !memberLifecycleMatched && !networkMemberMatched && !invitationMatched &&
-		!enrollmentKeyMatched && !apiKeyMatched {
+		!enrollmentKeyMatched && !apiKeyMatched && !deviceReadMatched {
 		resultCode = "not_found"
 		writeManagementError(request.Context(), handler.logger, response, correlationID, managementError{
 			Status: http.StatusNotFound, Code: resultCode,
@@ -752,6 +765,8 @@ func (handler *ManagementHandler) serveHTTP(
 		operation = enrollmentKeyPathValue.operation()
 	} else if apiKeyMatched {
 		operation = apiKeyPathValue.operation(request.Method)
+	} else if deviceReadMatched {
+		operation = deviceReadPathValue.operation()
 	} else if invitationMatched {
 		operation = invitationPathValue.operation()
 	} else if deviceMatched {
@@ -777,7 +792,7 @@ func (handler *ManagementHandler) serveHTTP(
 	}
 	allowedMethod := http.MethodPost
 	if policyReadMatched || policyKubernetesAccessMatched || accessGraphListMatched || auditEventMatched ||
-		auditExportMatched {
+		auditExportMatched || deviceReadMatched {
 		allowedMethod = http.MethodGet
 	} else if policyApprovalMatched {
 		allowedMethod = policyApprovalPath.allowedMethod(request.Method)
@@ -890,6 +905,16 @@ func (handler *ManagementHandler) serveHTTP(
 		writeManagementError(request.Context(), handler.logger, response, correlationID, managementError{
 			Status: http.StatusMethodNotAllowed, Code: resultCode,
 			Message: "the request method is not allowed",
+		})
+		return
+	}
+	// The public bearer API serves only its document's routes; these stay the
+	// Console's, answered before any authentication or store read.
+	if browser == nil && handler.bearerDocumentOnly && consoleOnlyRoute(summaryMatched, summaryPath, networkItemMatched, workspaceRoleMatched,
+		workspaceRolePath, request.Method) {
+		resultCode = "not_found"
+		writeManagementError(request.Context(), handler.logger, response, correlationID, managementError{
+			Status: http.StatusNotFound, Code: resultCode, Message: "the requested resource is unavailable",
 		})
 		return
 	}
@@ -1056,6 +1081,10 @@ func (handler *ManagementHandler) serveHTTP(
 	if enrollmentKeyMatched {
 		resultCode = handler.handleEnrollmentKeys(ctx, response, request, correlationID, enrollmentKeyPathValue,
 			session)
+		return
+	}
+	if deviceReadMatched {
+		resultCode = handler.handleDeviceReads(ctx, response, request, correlationID, deviceReadPathValue, session)
 		return
 	}
 	if apiKeyMatched {
@@ -1457,4 +1486,14 @@ func managementDNSSuffix(suffix dnsname.Suffix) dnsname.Suffix {
 		return suffix
 	}
 	return dnsname.Default()
+}
+
+// consoleOnlyRoute names the routes the handler serves only to the Console:
+// the Workspace overview, one Network's summary, deleting a Network and
+// changing role assignments.
+func consoleOnlyRoute(summaryMatched bool, summary networkSummaryPath, networkItemMatched bool,
+	workspaceRoleMatched bool, workspaceRole workspaceRolePath, method string) bool {
+	return (summaryMatched && summary.kind != networkSummaryKindList) ||
+		(networkItemMatched && method == http.MethodDelete) ||
+		(workspaceRoleMatched && workspaceRole.kind != workspaceRolePathMembers)
 }

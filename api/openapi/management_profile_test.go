@@ -83,7 +83,9 @@ func TestManagementDocumentConsoleUsesOneResourceContract(t *testing.T) {
 	}
 	// V1-80 A5b: 4 API key paths (5 bearer operations, also moved onto the
 	// cookie) and 2 cookie-only ones, creating a key and starting a step-up.
-	if len(basePaths) != 74 || operations != 134 {
+	// A5c: 6 Console reads moved into the base document (6 more paths, the
+	// same operations on the cookie).
+	if len(basePaths) != 80 || operations != 134 {
 		t.Fatal("private profile introduced another product resource API", len(basePaths), operations)
 	}
 	for path, raw := range paths {
@@ -138,7 +140,8 @@ func TestManagementDocumentConsoleUsesOneResourceContract(t *testing.T) {
 			t.Fatal("mutation does not require cookie AND proof, or allows Bearer/anonymous OR")
 		}
 		for key, expected := range baseOperation {
-			resourceField := key != "security" && key != "parameters"
+			// The API key mark stays with the bearer document (V1-80).
+			resourceField := key != "security" && key != "parameters" && key != "x-meshtransit-api-key"
 			if resourceField && !reflect.DeepEqual(operation[key], expected) {
 				t.Fatalf("single resource contract drifted at %s", key)
 			}

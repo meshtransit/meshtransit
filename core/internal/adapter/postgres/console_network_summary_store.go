@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	readConsoleNetworkSummariesSQL = `SELECT mesh_ops.read_console_network_summaries_v1(` + sessionArguments + `,
+	readConsoleNetworkSummariesSQL = `SELECT mesh_ops.read_console_network_summaries_v2(` + sessionArguments + `,
  $10::UUID,$11::TIMESTAMPTZ,$12::UUID,$13::INTEGER,$14::TEXT)::TEXT`
 	readConsoleWorkspaceOverviewSQL = `SELECT mesh_ops.read_console_workspace_overview_v1(` + sessionArguments + `,
  $10::UUID,$11::TIMESTAMPTZ)::TEXT`
-	readConsoleNetworkSummarySQL = `SELECT mesh_ops.read_console_network_summary_v1(` + sessionArguments + `,
+	readConsoleNetworkSummarySQL = `SELECT mesh_ops.read_console_network_summary_v2(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::TIMESTAMPTZ)::TEXT`
 	maximumConsoleSummaryBytes = 2 << 20
 )
