@@ -84,6 +84,16 @@ previous key while digests made with it are still in use:
   active with a new ID, keep the old one as previous, restart. Remove the
   previous key once every credential or session digested with it has expired
   or been replaced.
+- **Personal API keys** (`MESHTRANSIT_API_KEY_DIGEST_…`): each key records
+  the ID of the digest key it was made with, and is always checked with that
+  one. Set the new key as active with a new ID and move the old one into
+  `MESHTRANSIT_API_KEY_DIGEST_VERIFY_KEYS` (`id=path`), then restart: new keys
+  use the new digest key, existing ones keep working. Keep an old digest key
+  for 365 days after the rotation (the longest an API key lives); removing it
+  earlier ends the keys made with it. Without any API key digest key, keys
+  can be neither created nor used; they can still be listed and revoked. In a
+  chart install the key's Secret is immutable: copy the old key out before
+  deleting the Secret to rotate it, and mount it as a verify key.
 - **OIDC subjects** (`subject_active`, `subject_previous` in the Console login
   profile): stored subject digests are never recomputed, so an Account bound
   under a key matches only while that key is active or previous. Keep the

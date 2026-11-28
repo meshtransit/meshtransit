@@ -178,6 +178,11 @@ func TestInstallKubernetesCreatesThenKeeps(t *testing.T) {
 		!strings.HasPrefix(string(noise.Data["noise.key"]), "privkey:") {
 		t.Fatalf("noise Secret = %+v", noise.Metadata)
 	}
+	// Backed up though not retained (V1-80); an ordinary key is neither.
+	if fixture.store.secrets["mt-api-key-digest"].Metadata.Annotations["meshtransit.net/backup"] != "required" ||
+		fixture.store.secrets["mt-capture"].Metadata.Annotations["meshtransit.net/backup"] != "" {
+		t.Fatal("the API key digest key is not marked for backup, or an ordinary key is")
+	}
 	publicKeys := fixture.store.configMaps["mt-public-keys"].Data
 	if len(publicKeys) != 3 || !strings.HasPrefix(publicKeys["relay-signing"], "mtsign:") {
 		t.Fatalf("public keys = %v", publicKeys)

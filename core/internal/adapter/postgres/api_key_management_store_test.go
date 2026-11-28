@@ -106,3 +106,13 @@ func TestCheckAPIKeyPageRefusesForeignKeys(t *testing.T) {
 		t.Fatalf("another person's key accepted: %v", err)
 	}
 }
+
+func TestNewAPIKeyCountStoreNeedsTheWorkerPool(t *testing.T) {
+	t.Parallel()
+	if _, err := NewAPIKeyCountStore(nil); !errors.Is(err, ErrAPIKeyCount) {
+		t.Fatalf("NewAPIKeyCountStore(nil) error = %v", err)
+	}
+	if _, err := NewAPIKeyCountStore(&Pool{role: PoolRoleRuntime}); !errors.Is(err, ErrAPIKeyCount) {
+		t.Fatalf("NewAPIKeyCountStore(runtime pool) error = %v", err)
+	}
+}

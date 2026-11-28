@@ -381,7 +381,7 @@ func installSecret(entry installsecrets.Resolved, value []byte) kubeapi.Secret {
 		"argocd.argoproj.io/compare-options": "IgnoreExtraneous",
 		"argocd.argoproj.io/sync-options":    "Prune=false",
 	}
-	if entry.Retained {
+	if entry.Retained || entry.Backup {
 		annotations["meshtransit.net/backup"] = "required"
 	}
 	immutable := true

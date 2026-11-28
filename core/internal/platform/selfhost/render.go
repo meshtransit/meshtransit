@@ -267,6 +267,8 @@ func coreSettings(config Config, state State, layout Layout, relayDigest string)
 		"MESHTRANSIT_API_TRUSTED_PROXY_CIDRS":                    trustedProxy,
 		"MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_ACTIVE_KEY_ID":   "account-session-v1",
 		"MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_ACTIVE_KEY_FILE": secret("account-session-digest.key"),
+		"MESHTRANSIT_API_KEY_DIGEST_ACTIVE_KEY_ID":               "api-key-v1",
+		"MESHTRANSIT_API_KEY_DIGEST_ACTIVE_KEY_FILE":             secret("api-key-digest.key"),
 		"MESHTRANSIT_API_IDEMPOTENCY_DIGEST_KEY_ID":              "idempotency-v1",
 		"MESHTRANSIT_API_IDEMPOTENCY_DIGEST_KEY_FILE":            secret("idempotency-digest.key"),
 		"MESHTRANSIT_API_RATE_LIMIT_DIGEST_KEY_ID":               "rate-limit-v1",

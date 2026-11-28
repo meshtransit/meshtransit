@@ -237,6 +237,10 @@ The plan:
   reports `retained_keys_generated` and logs a warning). Remove it from the
   list afterwards: while the list names a key that exists, the run stops
   with `install_retained_allow_stale`.
+- `api-key-digest` is backed up too (`meshtransit.net/backup: required`) but
+  is made when missing, also for an existing database: losing it only ends
+  every personal API key issued with it (they fail closed; people make new
+  ones). Restore it with the database, or the restored keys stop working.
 - The installation's Deployment ID is the Core database's (after the first
   migration), `deploymentPublicID` and the one already recorded: any two that
   differ stop the run (`install_deployment_id_differs`). On a new
@@ -314,6 +318,8 @@ For `api` and `all`.
 | `MESHTRANSIT_API_TLS_PRIVATE_KEY_FILE` | required | path | TLS key (may be the control role's TLS key) |
 | `MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_ACTIVE_KEY_ID`, `…_FILE` | required | key ID, path | HMAC key for Account Session digests |
 | `MESHTRANSIT_API_ACCOUNT_SESSION_DIGEST_PREVIOUS_KEY_ID`, `…_FILE` | unset | both or neither | The previous key, during rotation |
+| `MESHTRANSIT_API_KEY_DIGEST_ACTIVE_KEY_ID`, `…_FILE` | unset (personal API keys cannot be created or used; they can still be listed and revoked) | key ID, path | HMAC key for personal API key digests; new keys use it |
+| `MESHTRANSIT_API_KEY_DIGEST_VERIFY_KEYS` | unset | `id=path,…`, at most 64 | Older keys still checking the API keys made with them |
 | `MESHTRANSIT_API_IDEMPOTENCY_DIGEST_KEY_ID`, `…_FILE` | required | key ID, path | HMAC key for idempotency keys |
 | `MESHTRANSIT_API_RATE_LIMIT_DIGEST_KEY_ID`, `…_FILE` | required | key ID, path | HMAC key for rate-limit subjects |
 | `MESHTRANSIT_API_TRUSTED_PROXY_CIDRS` | empty | CIDR list | Proxies whose `X-Forwarded-For` is believed |

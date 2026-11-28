@@ -85,7 +85,11 @@ type Item struct {
 	// bootstrap never generates one for a database that already exists
 	// unless the plan names it in allowNewRetainedKeys.
 	Retained bool
-	Public   Public
+	// Backup marks a key to back up without being Retained: the bootstrap
+	// may make it for an existing database (losing it only fails closed),
+	// but a restore needs the old one back. Retained keys are backed up too.
+	Backup bool
+	Public Public
 	// Login is the database login whose password this is, if any.
 	Login   string
 	Feature Feature
@@ -113,6 +117,11 @@ var catalog = []Item{
 	{ID: "relay-signing", Key: "relay-signing.key", Kind: KindKey, Retained: true, Public: PublicRelaySigning},
 	{ID: "core-oidc-client-secret", Key: "core-oidc-client-secret", Kind: KindClientSecret},
 	{ID: "account-session", Key: "account-session.key", Kind: KindKey},
+	// Personal API key digests (V1-80). Not retained on purpose: an install
+	// that predates it gets it on upgrade, and losing it only stops every
+	// issued key (they fail closed; people make new ones), never data or a
+	// client.
+	{ID: "api-key-digest", Key: "api-key-digest.key", Kind: KindKey, Backup: true},
 	{ID: "capture", Key: "capture.key", Kind: KindKey},
 	{ID: "continuation", Key: "continuation.key", Kind: KindKey},
 	{ID: "idempotency", Key: "idempotency.key", Kind: KindKey},

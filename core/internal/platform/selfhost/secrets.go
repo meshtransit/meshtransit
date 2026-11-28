@@ -61,6 +61,8 @@ var secretCatalog = []secretSpec{
 	{name: "redis-password", kind: secretPassword},
 	{name: "enrollment-digest.key", kind: secretDigestKey},
 	{name: "account-session-digest.key", kind: secretDigestKey},
+	// Personal API key digests (V1-80); written on upgrade when missing.
+	{name: "api-key-digest.key", kind: secretDigestKey},
 	{name: "idempotency-digest.key", kind: secretDigestKey},
 	{name: "rate-limit-digest.key", kind: secretDigestKey},
 	{name: "control-noise.key", kind: secretControlKey},

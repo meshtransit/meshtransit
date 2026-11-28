@@ -255,6 +255,15 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 			roleServices,
 			app.OwnedService{Name: "network-revision-worker", Service: workerService},
 		)
+		// The worker reports the Deployment's live personal API keys (V1-80).
+		if deploymentID, known := workerDeploymentID(processConfig); known {
+			apiKeyGauge, gaugeErr := composeLiveAPIKeyGauge(deploymentID, storagePools.worker)
+			if gaugeErr != nil {
+				logger.ErrorContext(ctx, "startup failed", "error_code", "api_key_gauge_composition_failure")
+				return 1
+			}
+			additionalMetrics = append(additionalMetrics, apiKeyGauge)
+		}
 		auditPartitions, composeErr := composeAuditPartitionMaintainer(storagePools.worker, logger)
 		if composeErr != nil {
 			logger.ErrorContext(ctx, "startup failed", "error_code", "audit_partition_composition_failure")

@@ -659,6 +659,7 @@
       "mesh_ops.commit_mtcp_gateway_timestamp_v3",
       "mesh_ops.complete_kubernetes_ca_retire_request_v1",
       "mesh_ops.compute_network_summary_v1",
+      "mesh_ops.count_live_api_keys_v1",
       "mesh_ops.create_kubernetes_cluster_ca_v2",
       "mesh_ops.create_oidc_auth_transaction_v2",
       "mesh_ops.current_network_id",
