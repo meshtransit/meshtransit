@@ -63,6 +63,7 @@ var localGates = map[string][]string{
 var gateRoles = map[string][]string{
 	"API":                      {"api"},
 	"FlowLogInternal":          {"api"},
+	"DeploymentEntitlement":    {"api"},
 	"Control":                  {"control"},
 	"Identity":                 {"identity"},
 	"RevisionWorker":           {"worker"},
