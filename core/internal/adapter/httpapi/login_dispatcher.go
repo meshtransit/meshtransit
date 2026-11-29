@@ -32,6 +32,10 @@ type LoginDispatcher struct {
 	registration *BrowserRegistrationPage
 	invitations  *InvitationPrepareHandler
 	metrics      *loginDispatchTelemetry
+	// routes holds every connector's login, the default included, when the
+	// broker has more than one (schema 337); options is their public list.
+	routes  map[string]*BrowserLogin
+	options []byte
 }
 
 // NewLoginDispatcher accepts only coherent, already validated login and browser
@@ -91,6 +95,7 @@ func (dispatcher *LoginDispatcher) WithRegistration(
 	}
 	withPage.metrics = dispatcher.metrics
 	withPage.invitations = dispatcher.invitations
+	withPage.routes, withPage.options = dispatcher.routes, dispatcher.options
 	return withPage, nil
 }
 
@@ -111,7 +116,7 @@ func validDispatcherCallbackPath(value string) bool {
 	}
 	switch value {
 	case LoginPreparePath, LoginStartPath, LoginCallbackContinuePath, LoginContinuationPreparePath,
-		AccountSessionCSRFPreparePath, AccountSessionLogoutPath, AccountSessionLogoutAllPath,
+		LoginOptionsPath, AccountSessionCSRFPreparePath, AccountSessionLogoutPath, AccountSessionLogoutAllPath,
 		AccountSessionStepUpStartPath,
 		AccountSessionManagementScopesPath, AccountSessionPath, InvitationPreparePath:
 		return false
@@ -164,19 +169,33 @@ func (dispatcher *LoginDispatcher) Handle(response http.ResponseWriter, request 
 	browser := dispatcher.browser
 	switch request.URL.Path {
 	case LoginPreparePath, LoginStartPath:
-		if request.Method != http.MethodPost {
+		login, known := dispatcher.startLogin(request)
+		if request.Method != http.MethodPost || !known {
 			return ErrInvalidLoginDispatcher
 		}
 		operation = "prepare"
 		if request.URL.Path == LoginStartPath {
 			operation = "start"
+			if dispatcher.routes != nil {
+				login.start.ServeHTTP(&routeHintWriter{ResponseWriter: response, login: login}, request)
+				return nil
+			}
 		}
-		browser.start.ServeHTTP(response, request)
+		login.start.ServeHTTP(response, request)
 		return nil
-	case browser.reader.path:
-		if request.Method != http.MethodGet {
+	case LoginOptionsPath:
+		if request.Method != http.MethodGet || request.URL.RawQuery != "" {
 			return ErrInvalidLoginDispatcher
 		}
+		operation = "options"
+		dispatcher.serveLoginOptions(response)
+		return nil
+	case browser.reader.path:
+		login, known := dispatcher.continuedLogin(request)
+		if request.Method != http.MethodGet || !known {
+			return ErrInvalidLoginDispatcher
+		}
+		browser = login
 		operation = "capture"
 		refused, err := serveLoginNavigation(response, request, browser.Capture)
 		if refused {
@@ -191,11 +210,12 @@ func (dispatcher *LoginDispatcher) Handle(response http.ResponseWriter, request 
 		dispatcher.invitations.ServeHTTP(response, request)
 		return nil
 	case LoginContinuationPreparePath:
-		if request.Method != http.MethodPost {
+		login, known := dispatcher.continuedLogin(request)
+		if request.Method != http.MethodPost || !known {
 			return ErrInvalidLoginDispatcher
 		}
 		operation = "continue_prepare"
-		return browser.gate.Prepare(response, request)
+		return login.gate.Prepare(response, request)
 	case AccountSessionCSRFPreparePath:
 		if request.Method != http.MethodPost {
 			return ErrInvalidLoginDispatcher
@@ -221,6 +241,11 @@ func (dispatcher *LoginDispatcher) Handle(response http.ResponseWriter, request 
 		operation = "session_step_up_start"
 		return dispatcher.management.Handle(response, request)
 	case LoginCallbackContinuePath:
+		login, known := dispatcher.continuedLogin(request)
+		if !known {
+			return ErrInvalidLoginDispatcher
+		}
+		browser = login
 		switch request.Method {
 		case http.MethodGet, http.MethodHead:
 			operation = "landing"

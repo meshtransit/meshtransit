@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -308,4 +309,32 @@ func connectorOf(ctx context.Context, t *testing.T, admin *pgx.Conn, providerPub
 		return ""
 	}
 	return *connector
+}
+
+// assertIdentityConnectorRead reads the providers as the runtime would for
+// the start-up connector check, after setup adopted and added connectors.
+func assertIdentityConnectorRead(ctx context.Context, t *testing.T, pool *postgresadapter.Pool) {
+	t.Helper()
+	store, err := postgresadapter.NewIdentityConnectorReadStore(pool, postgresadapter.AccountSessionOptions{
+		StatementTimeout: 2 * time.Second, IdleTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploymentID, _ := deployment.ParseID(integrationDeploymentPublicID)
+	providers, err := store.Read(ctx, deploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]signin.Kind{}
+	for _, provider := range providers {
+		if provider.ConnectorID != "" {
+			kinds[provider.ConnectorID] = provider.Kind
+		}
+		if provider.ConnectorID != "" && len(provider.UpstreamDigest) != 32 {
+			t.Fatalf("provider %s digest length %d", provider.ProviderID, len(provider.UpstreamDigest))
+		}
+	}
+	if kinds["corp-v1"] != signin.OIDC || kinds["github-v1"] != signin.GitHub || kinds["microsoft-v1"] != signin.Microsoft {
+		t.Fatalf("connectors read = %v", kinds)
+	}
 }

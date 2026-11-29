@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"meshtransit.net/core/internal/adapter/dexbroker"
 	"meshtransit.net/core/internal/adapter/httpapi"
+	"meshtransit.net/core/internal/domain/identity/signin"
 	"meshtransit.net/core/internal/platform/app"
 	"meshtransit.net/core/internal/platform/config"
 )
@@ -141,7 +142,7 @@ func composeIdentityListener(
 	listener, err := httpapi.NewIdentityServer(httpapi.IdentityServerOptions{
 		Address: identity.Listener.Address, Issuer: identity.Issuer,
 		CertificatePEM: certificatePEM, PrivateKeyPEM: privateKeyPEM,
-		Handler: service, ConnectorIDs: connectorIDs,
+		Handler: service, ConnectorIDs: connectorIDs, ConnectorDirectory: identityConnectorDirectory(identity),
 		RequestTimeout:        identity.Listener.RequestTimeout,
 		MaxConnections:        identity.Listener.MaxConnections,
 		MaxConcurrentRequests: identity.Listener.MaxConcurrentRequests,
@@ -236,3 +237,29 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 }
 
 var _ app.Service = (*httpapi.IdentityServer)(nil)
+
+// identityConnectorDirectory lists the broker's connectors for Core's
+// start-up check. A connector ID Core cannot store leaves the directory out:
+// Core then signs in through one route only, as before schema 337.
+func identityConnectorDirectory(identity config.IdentityConfig) []byte {
+	connectors := make([]signin.Connector, 0, len(identity.OIDCConnectors)+len(identity.TypedConnectors))
+	for _, connector := range identity.OIDCConnectors {
+		value, err := signin.NewOIDC(connector.ID, connector.DisplayName, connector.Issuer)
+		if err != nil {
+			return nil
+		}
+		connectors = append(connectors, value)
+	}
+	for _, connector := range identity.TypedConnectors {
+		value, err := signin.NewTyped(connector.ID, signin.Kind(connector.Kind), connector.DisplayName)
+		if err != nil {
+			return nil
+		}
+		connectors = append(connectors, value)
+	}
+	encoded, err := signin.EncodeDirectory(connectors)
+	if err != nil {
+		return nil
+	}
+	return encoded
+}

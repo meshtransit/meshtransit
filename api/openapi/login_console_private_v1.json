@@ -15,7 +15,7 @@
         "summary": "Prepare browser intent without creating authority",
         "description": "Shared source budget and current durable route admission precede fresh independent cookie/proof entropy. Issue only __Host-mt_login_init, Secure/HttpOnly/SameSite=Strict/Path=/, no Domain. Cookie handle never enters JSON/JavaScript. Intent lasts 60-300 whole seconds, not a Session or single-use durable claim.",
         "security": [],
-        "parameters": [{ "$ref": "#/components/parameters/LoginOrigin" }, { "$ref": "#/components/parameters/LoginChannel" }],
+        "parameters": [{ "$ref": "#/components/parameters/LoginOrigin" }, { "$ref": "#/components/parameters/LoginChannel" }, { "$ref": "#/components/parameters/LoginConnector" }],
         "requestBody": { "required": true, "x-meshtransit-max-bytes": 32, "content": { "application/json": { "schema": { "type": "object", "maxProperties": 0, "additionalProperties": false } } } },
         "responses": {
           "200": {
@@ -27,6 +27,18 @@
           "403": { "$ref": "#/components/responses/LoginHTTPDenied" },
           "429": { "$ref": "#/components/responses/LoginHTTPLimited" },
           "503": { "$ref": "#/components/responses/LoginHTTPDenied" },
+          "default": { "$ref": "#/components/responses/LoginDispatchFailure" }
+        }
+      }
+    },
+    "/auth/v1/login/options": {
+      "get": {
+        "operationId": "listBrowserLoginConnectors",
+        "summary": "List the sign-in connectors",
+        "description": "Public, read-only list of the identity broker's sign-in connectors (schema 337), the default first. Kind is google, oidc, github, microsoft or password, or empty when Core does not know it. Names no provider, client or internal ID.",
+        "security": [],
+        "responses": {
+          "200": { "description": "The connectors.", "headers": { "Cache-Control": { "$ref": "#/components/headers/LoginNoStore" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginConnectors" } } } },
           "default": { "$ref": "#/components/responses/LoginDispatchFailure" }
         }
       }
@@ -159,7 +171,7 @@
         "summary": "Release an authorization URL only after confirmed creation",
         "description": "Require initiation cookie AND fresh dedicated intent proof, rechecked after route admission and before release. Shared source budget, exact discovery and locked durable creation checks remain mandatory. Atomically create/audit/outbox before release; unconfirmed outcomes release no authorization URL or pre-auth cookie. Return JSON for explicit browser navigation, never an AJAX-followed redirect. Set a fresh host-only __Host-mt_pre_auth, Secure/HttpOnly/SameSite=Lax/Path=/, no Domain; expire initiation cookie. No Account/Principal/Session/membership grant.",
         "security": [{ "loginInitiationCookie": [], "loginIntentProof": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/LoginOrigin" }, { "$ref": "#/components/parameters/LoginChannel" }],
+        "parameters": [{ "$ref": "#/components/parameters/LoginOrigin" }, { "$ref": "#/components/parameters/LoginChannel" }, { "$ref": "#/components/parameters/LoginConnector" }],
         "requestBody": { "required": true, "x-meshtransit-max-bytes": 32, "content": { "application/json": { "schema": { "type": "object", "maxProperties": 0, "additionalProperties": false } } } },
         "responses": {
           "200": {
@@ -264,12 +276,14 @@
     },
     "parameters": {
       "LoginOrigin": { "name": "Origin", "in": "header", "required": true, "description": "One exact configured HTTPS Origin. Missing/null/foreign or duplicate Origin fails; forwarded values/Referer never replace it.", "schema": { "type": "string", "minLength": 8, "maxLength": 255, "pattern": "^https://" } },
-      "LoginChannel": { "name": "X-MeshTransit-Login", "in": "header", "required": true, "schema": { "type": "string", "const": "v1" } }
+      "LoginChannel": { "name": "X-MeshTransit-Login", "in": "header", "required": true, "schema": { "type": "string", "const": "v1" } },
+      "LoginConnector": { "name": "X-MeshTransit-Connector", "in": "header", "required": false, "description": "The connector to sign in with, from /auth/v1/login/options; absent means the default. Start also sets the host-only __Host-mt_login_route hint (Secure/HttpOnly/SameSite=Lax/Path=/) the callback and continuation follow.", "schema": { "type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z][a-z0-9-]{0,62}$" } }
     },
     "headers": {
       "LoginNoStore": { "schema": { "type": "string", "const": "no-store" } }
     },
     "schemas": {
+      "LoginConnectors": { "type": "object", "additionalProperties": false, "required": ["connectors"], "properties": { "connectors": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["connector", "kind"], "properties": { "connector": { "type": "string", "maxLength": 128 }, "kind": { "type": "string", "enum": ["", "google", "oidc", "github", "microsoft", "password"] } } } } } },
       "LoginIntentProof": { "type": "string", "minLength": 1, "maxLength": 280, "pattern": "^[A-Za-z0-9_-]+$", "description": "Encoding shape only, not a MAC/time/cookie verification. Initiation and continuation use distinct independently bound purposes." },
       "LoginIntentPrepared": { "type": "object", "additionalProperties": false, "required": ["csrf_token", "expires_in"], "properties": { "csrf_token": { "$ref": "#/components/schemas/LoginIntentProof" }, "expires_in": { "type": "integer", "minimum": 1, "maximum": 300 } } },
       "LoginContinuationPrepared": { "type": "object", "additionalProperties": false, "required": ["csrf_token", "expires_in"], "properties": { "csrf_token": { "$ref": "#/components/schemas/LoginIntentProof" }, "expires_in": { "type": "integer", "minimum": 1, "maximum": 120 } } },

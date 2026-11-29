@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,12 +54,16 @@ var (
 // The constructor validates and owns all route, certificate and capacity data
 // without opening a socket or reading the clock.
 type IdentityServerOptions struct {
-	Address               string
-	Issuer                string
-	CertificatePEM        []byte
-	PrivateKeyPEM         []byte
-	Handler               http.Handler
-	ConnectorIDs          []string
+	Address        string
+	Issuer         string
+	CertificatePEM []byte
+	PrivateKeyPEM  []byte
+	Handler        http.Handler
+	ConnectorIDs   []string
+	// ConnectorDirectory, when set, is served as JSON at
+	// <issuer>/meshtransit/connectors: each connector's ID, kind and upstream
+	// digest, never a secret, for Core's start-up check (schema 337).
+	ConnectorDirectory    []byte
 	RequestTimeout        time.Duration
 	MaxConnections        int
 	MaxConcurrentRequests int
@@ -74,6 +80,8 @@ type identityRoute struct {
 	allowQuery bool
 	tokenBody  bool
 	metric     string
+	// static, when set, is the whole JSON answer, served without the broker.
+	static []byte
 }
 
 // IdentityServer owns the private broker listener. It exposes only the exact
@@ -125,6 +133,16 @@ func NewIdentityServer(options IdentityServerOptions) (*IdentityServer, error) {
 	issuer, routes, err := identityServerRoutes(options.Issuer, options.ConnectorIDs)
 	if err != nil {
 		return nil, ErrInvalidIdentityServer
+	}
+	if len(options.ConnectorDirectory) != 0 {
+		if len(options.ConnectorDirectory) > maximumIdentityConnectorDirectoryBytes ||
+			!json.Valid(options.ConnectorDirectory) {
+			return nil, ErrInvalidIdentityServer
+		}
+		routes[issuer.Path+identityConnectorDirectoryPath] = identityRoute{
+			methods: http.MethodGet + ", " + http.MethodHead, metric: identityMetricRouteConnectors,
+			static: slices.Clone(options.ConnectorDirectory),
+		}
 	}
 	certificate, err := serverCertificate(
 		options.CertificatePEM,
@@ -226,6 +244,12 @@ func identityServerRoutes(issuerValue string, connectorIDs []string) (*url.URL, 
 	}
 	return issuer, routes, nil
 }
+
+// identityConnectorDirectoryPath is where the broker lists its connectors.
+const (
+	identityConnectorDirectoryPath         = "/meshtransit/connectors"
+	maximumIdentityConnectorDirectoryBytes = 16 * 1024
+)
 
 func validIdentityConnectorID(value string) bool {
 	if len(value) == 0 || len(value) > 128 || value[0] < 'a' || value[0] > 'z' {
@@ -382,6 +406,15 @@ func (owner *IdentityServer) ServeHTTP(response http.ResponseWriter, request *ht
 			return
 		}
 		request.Body = http.MaxBytesReader(secured, request.Body, maximumIdentityTokenBodyBytes)
+	}
+	if route.static != nil {
+		secured.Header().Set("Content-Type", "application/json")
+		secured.Header().Set("Cache-Control", "no-store")
+		secured.WriteHeader(http.StatusOK)
+		if request.Method == http.MethodGet {
+			_, _ = secured.Write(route.static)
+		}
+		return
 	}
 	stripIdentityForwardingHeaders(request.Header)
 	select {

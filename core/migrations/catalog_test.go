@@ -9862,7 +9862,7 @@ func TestIdentityConnectorProvidersMigration(t *testing.T) {
 		"ERRCODE = 'MTI01'",
 		"identity_link_request_no_approved_recovery_check",
 		"sign_in_methods_customized BOOLEAN NOT NULL DEFAULT FALSE",
-		"GRANT EXECUTE ON FUNCTION mesh_ops.read_identity_connectors_v1(UUID) TO mesh_api_rights",
+		"TO mesh_api_rights, mesh_control_rights, mesh_worker;",
 	} {
 		if !strings.Contains(migration.SQL, required) {
 			t.Errorf("migration 337 missing %q", required)

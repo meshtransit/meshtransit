@@ -328,6 +328,14 @@ func (browser *BrowserLogin) Landing() *LoginContinuationLanding { return browse
 // MetricsCollector permits explicit private root registration, never global/public setup.
 func (browser *BrowserLogin) MetricsCollector() prometheus.Collector { return browser.metrics }
 
+// ConnectorID names the broker connector this login signs in through.
+func (browser *BrowserLogin) ConnectorID() string {
+	if browser == nil || browser.reader == nil {
+		return ""
+	}
+	return browser.reader.route.ConnectorID()
+}
+
 // String conceals resident key/configuration data from incidental formatting.
 func (BrowserLoginKey) String() string { return "[REDACTED]" }
 

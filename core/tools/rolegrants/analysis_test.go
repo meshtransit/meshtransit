@@ -35,6 +35,7 @@ var notServed = map[string]string{
 	"mesh.identity_subject":               "meshcore bootstrap",
 	"mesh.principal":                      "meshcore bootstrap",
 	"mesh.workspace_feature":              "meshcore bootstrap",
+	"mesh.workspace_identity_provider":    "meshcore identity-connectors (EnsureIdentityConnectors, migration role)",
 	"mesh_audit.audit_stream":             "meshcore bootstrap",
 	"mesh_ops.schema_compatibility":       "meshcore migrate",
 	"mesh_ops.schema_migration":           "meshcore migrate",

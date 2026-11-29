@@ -122,9 +122,11 @@ type privateIdentityFactoryDependencies struct {
 type privateIdentityFactory struct {
 	identity       *privateIdentity
 	discovery      *oidc.Resolver
-	provider       *oidc.Authenticator
+	provider       *oidc.RouteAuthenticators
 	admission      *postgresadapter.AuthTransactionStore
 	route          oidcauth.Route
+	otherRoutes    []oidcauth.Route
+	connectors     *loginConnectorChecker
 	managementKeys managementCompositionKeys
 }
 
@@ -530,7 +532,7 @@ func composePrivateIdentityFactory(
 		return nil, errInvalidPrivateIdentityComposition
 	}
 	owner := &privateIdentityFactory{
-		admission: transactions, route: application.Route,
+		admission: transactions, route: application.Route, otherRoutes: application.OtherRoutes,
 		managementKeys: managementCompositionKeys{
 			sessions: keys.sessions, idempotency: keys.idempotency, rateLimit: keys.rateLimit,
 		},
@@ -549,13 +551,19 @@ func composePrivateIdentityFactory(
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
-	owner.provider, err = oidc.NewAuthenticator(oidc.TokenOptions{
+	owner.provider, err = oidc.NewRouteAuthenticators(oidc.TokenOptions{
 		Timeout: options.Token.Timeout, MaxTokenAge: options.Token.MaxTokenAge,
 		ClockSkew: options.Token.ClockSkew, Clock: clock,
-	}, application.Route, dependencies.Secret)
+	}, append([]oidcauth.Route{application.Route}, application.OtherRoutes...), dependencies.Secret)
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
+	owner.connectors, err = newLoginConnectorChecker(dependencies.Runtime, owner.discovery,
+		append([]oidcauth.Route{application.Route}, application.OtherRoutes...), managementOptions)
+	if err != nil {
+		return nil, errInvalidPrivateIdentityComposition
+	}
+	application.RouteOptions = owner.connectors.options(ctx)
 	owner.identity, err = composePrivateIdentity(ctx, keys, application, privateIdentityPorts{
 		Admission: transactions, Metadata: owner.discovery, Creations: transactions, Committed: transactions,
 		CreationClock: transactions, Pending: transactions, Claims: transactions, Failures: transactions, Issues: transactions,

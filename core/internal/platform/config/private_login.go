@@ -29,6 +29,7 @@ type PrivateLoginConfig struct {
 	address, origin                string
 	trustedProxyPrefixes           []netip.Prefix
 	route                          oidcauth.Route
+	additional                     []oidcauth.Route
 	keys                           *PrivateIdentityKeyFiles
 	cert, privateKey, clientSecret SecretFile
 	source                         privateLoginFileSnapshot
@@ -81,6 +82,7 @@ func parsePrivateLoginConfig(contents []byte, process Config) (*PrivateLoginConf
 		"provider_generation", "recovery_epoch", "issuer", "discovery_uri", "authorization_endpoint",
 		"token_endpoint", "jwks_uri", "oidc_client_id", "redirect_id", "return_route_id",
 		"connector_id", "scopes", "tls_certificate_file", "tls_private_key_file", "client_secret_file", "keys",
+		"additional_routes",
 	})
 	if err != nil {
 		return nil, ErrInvalid
@@ -104,6 +106,14 @@ func parsePrivateLoginConfig(contents []byte, process Config) (*PrivateLoginConf
 		expectedFields = 23
 	case 5:
 		expectedFields = 18
+	}
+	if _, present := fields["additional_routes"]; present {
+		// Schema 337: the broker's other connectors, from version 3 (which
+		// names the connector) on.
+		if version < 3 {
+			return nil, ErrInvalid
+		}
+		expectedFields++
 	}
 	if len(fields) != expectedFields {
 		return nil, ErrInvalid
@@ -189,6 +199,11 @@ func parsePrivateLoginConfig(contents []byte, process Config) (*PrivateLoginConf
 	result.route, err = oidcauth.NewRoute(params)
 	if err != nil {
 		return nil, ErrInvalid
+	}
+	if raw, present := fields["additional_routes"]; present {
+		if result.additional, err = privateLoginAdditionalRoutes(raw, params); err != nil {
+			return nil, ErrInvalid
+		}
 	}
 	if process.Identity != nil {
 		if len(process.Identity.Clients) != 1 ||
@@ -430,6 +445,12 @@ func (profile *PrivateLoginConfig) TrustedProxyPrefixes() []netip.Prefix {
 
 // Route returns the immutable Core-controlled trust decision.
 func (profile *PrivateLoginConfig) Route() oidcauth.Route { return profile.route }
+
+// Routes is the default route, then the broker's other connectors (schema
+// 337), each its own provider and client behind the same issuer.
+func (profile *PrivateLoginConfig) Routes() []oidcauth.Route {
+	return append([]oidcauth.Route{profile.route}, profile.additional...)
+}
 
 // Keys returns the immutable complete purpose-owned file bundle.
 func (profile *PrivateLoginConfig) Keys() *PrivateIdentityKeyFiles { return profile.keys }

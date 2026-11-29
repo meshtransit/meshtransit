@@ -13,6 +13,7 @@ const (
 	identityMetricRouteCallback      = "callback"
 	identityMetricRouteToken         = "token"
 	identityMetricRouteKeys          = "keys"
+	identityMetricRouteConnectors    = "connectors"
 	identityMetricRouteNotFound      = "not_found"
 )
 

@@ -64,7 +64,7 @@ func TestLoginDocumentDescribesExactPrivateMethodsAndIntent(t *testing.T) {
 		t.Fatal("document introduced deployment/provider topology")
 	}
 	paths := profileMap(t, document, "paths")
-	if len(paths) != 6 || paths["/auth/v1/login/callback"] != nil {
+	if len(paths) != 7 || paths["/auth/v1/login/callback"] != nil {
 		t.Fatal("callback remapping left an alias or added another route")
 	}
 	for _, test := range []struct {
@@ -72,6 +72,7 @@ func TestLoginDocumentDescribesExactPrivateMethodsAndIntent(t *testing.T) {
 		security         []any
 	}{
 		{path: "/auth/v1/login/prepare", method: "post", id: "prepareBrowserLogin", security: []any{}},
+		{path: "/auth/v1/login/options", method: "get", id: "listBrowserLoginConnectors", security: []any{}},
 		{path: "/auth/v1/invitations/prepare", method: "post", id: "prepareInvitationSignIn", security: []any{}},
 		{path: "/auth/v1/login/start", method: "post", id: "startBrowserLogin", security: []any{
 			map[string]any{"loginInitiationCookie": []any{}, "loginIntentProof": []any{}},
@@ -118,10 +119,15 @@ func TestLoginDocumentDescribesExactPrivateMethodsAndIntent(t *testing.T) {
 				t.Fatal("login POST accepts selectors or an unbounded body")
 			}
 			parameters := profileArray(t, operation, "parameters")
-			if len(parameters) != 2 || !reflect.DeepEqual(parameters, []any{
+			want := []any{
 				map[string]any{"$ref": "#/components/parameters/LoginOrigin"},
 				map[string]any{"$ref": "#/components/parameters/LoginChannel"},
-			}) {
+			}
+			if test.id == "prepareBrowserLogin" || test.id == "startBrowserLogin" {
+				// Schema 337: the optional connector selector.
+				want = append(want, map[string]any{"$ref": "#/components/parameters/LoginConnector"})
+			}
+			if !reflect.DeepEqual(parameters, want) {
 				t.Fatal("POST omits exact Origin/channel intent")
 			}
 		}
@@ -270,7 +276,7 @@ func FuzzLoginDocumentSelection(f *testing.F) {
 			t.Fatal("arbitrary selection widened bounded private contract")
 		}
 		paths := profileMap(t, profileObject(t, body), "paths")
-		if len(paths) != 6 || paths[path] == nil {
+		if len(paths) != 7 || paths[path] == nil {
 			t.Fatal("document callback diverged from selected path")
 		}
 	})

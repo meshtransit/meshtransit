@@ -585,3 +585,48 @@ func TestIdentityServerConcurrentHeaderStripping(t *testing.T) {
 		t.Fatalf("handler calls = %d, want 4", calls.Load())
 	}
 }
+
+func TestIdentityServerServesTheConnectorDirectoryItself(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int64
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+	options := identityServerTestOptions(t, handler)
+	directory := []byte(`{"version":1,"connectors":[]}`)
+	options.ConnectorDirectory = directory
+	server, err := NewIdentityServer(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		method, target string
+		want           int
+		body           string
+	}{
+		{http.MethodGet, "/oauth2/meshtransit/connectors", http.StatusOK, string(directory)},
+		{http.MethodHead, "/oauth2/meshtransit/connectors", http.StatusOK, ""},
+		{http.MethodPost, "/oauth2/meshtransit/connectors", http.StatusMethodNotAllowed, ""},
+		{http.MethodGet, "/oauth2/meshtransit/connectors?x=1", http.StatusBadRequest, ""},
+	} {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, identityServerTestRequest(t, test.method, test.target, nil))
+		if response.Code != test.want || (test.body != "" && response.Body.String() != test.body) {
+			t.Errorf("%s %s = %d %q, want %d", test.method, test.target, response.Code, response.Body.String(), test.want)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("the broker handler served the directory %d times", calls.Load())
+	}
+	options.ConnectorDirectory = []byte("not json")
+	if _, err := NewIdentityServer(options); err == nil {
+		t.Fatal("invalid directory accepted")
+	}
+	plain, err := NewIdentityServer(identityServerTestOptions(t, handler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	plain.ServeHTTP(response, identityServerTestRequest(t, http.MethodGet, "/oauth2/meshtransit/connectors", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("without a directory: %d, want 404", response.Code)
+	}
+}

@@ -554,3 +554,57 @@ func TestLoadLoginIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateLoginConfigReadsAdditionalBrokerRoutes(t *testing.T) {
+	t.Parallel()
+	route := func(connector, provider, client string, generation int) map[string]any {
+		return map[string]any{"connector_id": connector, "provider_id": provider, "client_id": client,
+			"provider_generation": generation}
+	}
+	github := route("github-v1", "01890f00-0000-7000-8000-00000000c101", "01890f00-0000-7000-8000-00000000c201", 1)
+	microsoft := route("microsoft-v1", "01890f00-0000-7000-8000-00000000c102", "01890f00-0000-7000-8000-00000000c202", 2)
+	base := func() (Config, map[string]any) {
+		process, document := privateLoginTestDocument(t)
+		document["version"] = 3
+		document["connector_id"] = "google-v1"
+		document["scopes"] = []string{"openid", "federated:id"}
+		return process, document
+	}
+	process, document := base()
+	document["additional_routes"] = []any{github, microsoft}
+	profile, err := parsePrivateLoginConfig(privateLoginTestJSON(t, document), process)
+	if err != nil {
+		t.Fatalf("additional routes refused: %v", err)
+	}
+	routes := profile.Routes()
+	if len(routes) != 3 || routes[0].ConnectorID() != "google-v1" || routes[1].ConnectorID() != "github-v1" ||
+		routes[2].ProviderGeneration() != 2 || routes[1].Issuer() != routes[0].Issuer() ||
+		routes[1].RedirectURI() != routes[0].RedirectURI() || routes[1].ProviderID() == routes[0].ProviderID() {
+		t.Fatalf("routes = %+v", routes)
+	}
+	for name, routes := range map[string]any{
+		"the default connector again": []any{route("google-v1", "01890f00-0000-7000-8000-00000000c103",
+			"01890f00-0000-7000-8000-00000000c203", 1)},
+		"the default provider again": []any{route("github-v1", profile.Route().ProviderID().String(),
+			"01890f00-0000-7000-8000-00000000c203", 1)},
+		"a connector twice": []any{github, github},
+		"a connector Core cannot store": []any{route("github_v1", "01890f00-0000-7000-8000-00000000c104",
+			"01890f00-0000-7000-8000-00000000c204", 1)},
+		"generation zero": []any{route("github-v1", "01890f00-0000-7000-8000-00000000c105",
+			"01890f00-0000-7000-8000-00000000c205", 0)},
+		"an extra field": []any{map[string]any{"connector_id": "github-v1", "provider_id": "01890f00-0000-7000-8000-00000000c106",
+			"client_id": "01890f00-0000-7000-8000-00000000c206", "provider_generation": 1, "issuer": "https://x"}},
+		"empty": []any{},
+	} {
+		process, candidate := base()
+		candidate["additional_routes"] = routes
+		if _, err := parsePrivateLoginConfig(privateLoginTestJSON(t, candidate), process); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	process, legacy := privateLoginTestDocument(t)
+	legacy["additional_routes"] = []any{github}
+	if _, err := parsePrivateLoginConfig(privateLoginTestJSON(t, legacy), process); !errors.Is(err, ErrInvalid) {
+		t.Error("additional routes accepted before version 3")
+	}
+}

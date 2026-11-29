@@ -220,4 +220,7 @@ $function$;
 REVOKE ALL ON FUNCTION mesh_ops.read_identity_connectors_v1(UUID)
     FROM PUBLIC, mesh_runtime, mesh_worker, mesh_observer, mesh_audit_writer,
        mesh_share_writer, mesh_api_rights, mesh_control_rights;
-GRANT EXECUTE ON FUNCTION mesh_ops.read_identity_connectors_v1(UUID) TO mesh_api_rights;
+-- Every role that composes the login check (api, and the combined control
+-- and worker images) may run it; group roles only.
+GRANT EXECUTE ON FUNCTION mesh_ops.read_identity_connectors_v1(UUID)
+    TO mesh_api_rights, mesh_control_rights, mesh_worker;

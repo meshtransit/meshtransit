@@ -26,7 +26,11 @@ import (
 // These options are private source preparation, not configuration or enablement.
 // No alternate clock, Deployment, key or login-service injection is permitted.
 type privateIdentityOptions struct {
-	Route              oidcauth.Route
+	Route oidcauth.Route
+	// OtherRoutes are the broker's other connectors (schema 337), each its
+	// own login; RouteOptions lists every connector, the default first.
+	OtherRoutes        []oidcauth.Route
+	RouteOptions       []httpapi.LoginRouteOption
 	Origin, ReturnPath string
 	Start              oidcauth.StartOptions
 	Callback           oidcauth.CallbackOptions
@@ -235,20 +239,31 @@ func composePrivateIdentity(
 		return nil, errInvalidPrivateIdentityComposition
 	}
 	profile := options.Browser
-	login, err := httpapi.NewBrowserLogin(httpapi.BrowserLoginOptions{
-		Route: options.Route, Origin: options.Origin, ReturnPath: options.ReturnPath,
-		InitiationKey: keys.initiation, CaptureKey: keys.capture, ContinuationKey: keys.continuation,
-		IntentLifetime: profile.IntentLifetime, CaptureLifetime: profile.CaptureLifetime,
-		ContinuationLifetime: profile.ContinuationLifetime, Admission: ports.Admission, Starter: start, Callback: callback,
-		StepUp: stepUpCompleter, StepUpSessions: sessions,
-		RateLimitSubjects: keys.rateLimit, RateLimiter: ports.RateLimiter,
-		SourceRateLimit: profile.SourceRateLimit, StateRateLimit: profile.StateRateLimit,
-		TrustedProxyPrefixes: profile.TrustedProxyPrefixes, Clock: ports.Clock,
-		RequestTimeout: profile.RequestTimeout, CompletionTimeout: profile.CompletionTimeout,
-		MaxConcurrent: profile.MaxConcurrent,
-	})
+	loginOptions := func(route oidcauth.Route) httpapi.BrowserLoginOptions {
+		return httpapi.BrowserLoginOptions{
+			Route: route, Origin: options.Origin, ReturnPath: options.ReturnPath,
+			InitiationKey: keys.initiation, CaptureKey: keys.capture, ContinuationKey: keys.continuation,
+			IntentLifetime: profile.IntentLifetime, CaptureLifetime: profile.CaptureLifetime,
+			ContinuationLifetime: profile.ContinuationLifetime, Admission: ports.Admission, Starter: start, Callback: callback,
+			StepUp: stepUpCompleter, StepUpSessions: sessions,
+			RateLimitSubjects: keys.rateLimit, RateLimiter: ports.RateLimiter,
+			SourceRateLimit: profile.SourceRateLimit, StateRateLimit: profile.StateRateLimit,
+			TrustedProxyPrefixes: profile.TrustedProxyPrefixes, Clock: ports.Clock,
+			RequestTimeout: profile.RequestTimeout, CompletionTimeout: profile.CompletionTimeout,
+			MaxConcurrent: profile.MaxConcurrent,
+		}
+	}
+	login, err := httpapi.NewBrowserLogin(loginOptions(options.Route))
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
+	}
+	otherLogins := make([]*httpapi.BrowserLogin, 0, len(options.OtherRoutes))
+	for _, route := range options.OtherRoutes {
+		other, err := httpapi.NewBrowserLogin(loginOptions(route))
+		if err != nil {
+			return nil, errInvalidPrivateIdentityComposition
+		}
+		otherLogins = append(otherLogins, other)
 	}
 	managementOptions := options.Management
 	resources, err := httpapi.NewManagementHandler(httpapi.ManagementHandlerOptions{
@@ -346,18 +361,29 @@ func composePrivateIdentity(
 			return nil, errInvalidPrivateIdentityComposition
 		}
 	}
+	if len(otherLogins) != 0 {
+		dispatcher, err = dispatcher.WithRoutes(otherLogins, options.RouteOptions)
+	} else if len(options.RouteOptions) != 0 && options.Route.ConnectorID() != "" {
+		dispatcher, err = dispatcher.WithLoginOptions(options.RouteOptions)
+	}
+	if err != nil {
+		return nil, errInvalidPrivateIdentityComposition
+	}
 	loginDocument, err := openapi.LoginDocument(openapi.ManagementProfileConsoleCookiePrivateV1, dispatcher.CallbackPath())
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
 	registry := prometheus.NewPedanticRegistry()
 	for _, collector := range []prometheus.Collector{
-		startMetrics, callbackMetrics, subjectMetrics, issueMetrics, login.MetricsCollector(),
+		startMetrics, callbackMetrics, subjectMetrics, issueMetrics,
 		resources.MetricsCollector(), management.MetricsCollector(), dispatcher.MetricsCollector(),
 	} {
 		if err := registry.Register(collector); err != nil {
 			return nil, errInvalidPrivateIdentityComposition
 		}
+	}
+	if err := registerLoginMetrics(registry, login, otherLogins); err != nil {
+		return nil, errInvalidPrivateIdentityComposition
 	}
 	if ctx.Err() != nil {
 		return nil, errInvalidPrivateIdentityComposition
@@ -471,4 +497,21 @@ func (privateIdentity) GoString() string     { return "[REDACTED]" }
 func (privateIdentity) LogValue() slog.Value { return slog.StringValue("[REDACTED]") }
 func (privateIdentity) MarshalJSON() ([]byte, error) {
 	return nil, errInvalidPrivateIdentityComposition
+}
+
+// registerLoginMetrics registers the browser login telemetry. With several
+// routes (schema 337) each login's series carry its connector, so a GitHub
+// or Microsoft failure is seen apart from Google's.
+func registerLoginMetrics(registry *prometheus.Registry, login *httpapi.BrowserLogin,
+	others []*httpapi.BrowserLogin) error {
+	if len(others) == 0 {
+		return registry.Register(login.MetricsCollector())
+	}
+	for _, each := range append([]*httpapi.BrowserLogin{login}, others...) {
+		labelled := prometheus.WrapRegistererWith(prometheus.Labels{"connector": each.ConnectorID()}, registry)
+		if err := labelled.Register(each.MetricsCollector()); err != nil {
+			return err
+		}
+	}
+	return nil
 }

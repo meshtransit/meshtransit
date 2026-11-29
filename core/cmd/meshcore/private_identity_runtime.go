@@ -141,7 +141,7 @@ func privateIdentityRuntimeOptions(profile *config.PrivateLoginConfig) (privateI
 	}
 	return privateIdentityFactoryOptions{
 		Application: privateIdentityOptions{
-			Route: profile.Route(), Origin: profile.Origin(), ReturnPath: "/console",
+			Route: profile.Route(), OtherRoutes: profile.Routes()[1:], Origin: profile.Origin(), ReturnPath: "/console",
 			// Ten minutes to finish signing in at the provider (TD-API-12):
 			// the most a pending sign-in may live (oidcauth, migration 000027).
 			Start: oidcauth.StartOptions{RequestTimeout: 5 * time.Second, PendingLifetime: 10 * time.Minute,
@@ -172,8 +172,15 @@ func (factory *privateIdentityFactory) Check(ctx context.Context) error {
 	if ctx == nil || ctx.Err() != nil || !complete || factory.admission == nil || !factory.route.IsValid() {
 		return errInvalidPrivateIdentityComposition
 	}
-	if err := factory.admission.Admit(ctx, factory.route); err != nil {
-		return errors.Join(errPrivateIdentityAdmissionCheck, errInvalidPrivateIdentityComposition)
+	for _, route := range append([]oidcauth.Route{factory.route}, factory.otherRoutes...) {
+		if err := factory.admission.Admit(ctx, route); err != nil {
+			return errors.Join(errPrivateIdentityAdmissionCheck, errInvalidPrivateIdentityComposition)
+		}
+	}
+	if factory.connectors != nil {
+		if err := factory.connectors.check(ctx); err != nil {
+			return errors.Join(err, errInvalidPrivateIdentityComposition)
+		}
 	}
 	_, err := factory.discovery.Resolve(ctx, factory.route)
 	if err == nil {
