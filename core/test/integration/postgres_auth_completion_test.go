@@ -258,6 +258,10 @@ func integrationBrowserCompletion(
 		retainedCookies := adapteroidc.PreAuthCookieName + "=" + params.PreAuthCookie.Encoded() + "; " +
 			adapteroidc.LoginCallbackCookieName + "=" + cookies[0].Value + "; " +
 			httpapi.AccountSessionCookieName + "=old-synthetic-session"
+		if scenario == "no account" {
+			// A forged sign-up choice reads as sign-in and is cleared.
+			retainedCookies += "; " + adapteroidc.LoginIntentCookieName + "=forged-choice"
+		}
 		request.Header.Set("Cookie", retainedCookies)
 		return request
 	}
@@ -321,7 +325,7 @@ func assertBrowserCompletionResponse(
 	if port.calls != 1 {
 		t.Fatal("HTTP completion did not invoke exactly one callback")
 	}
-	confirmedResponse := scenario == "confirmed" || scenario == "provider error"
+	confirmedResponse := scenario == "confirmed" || scenario == "provider error" || scenario == "no account"
 	partialResponse := scenario == "delivery failure" || scenario == "short write"
 	if !confirmedResponse && !partialResponse {
 		unexpectedDelivery := writer.statusWrites != 0 || writer.Body.Len() != 0
@@ -372,7 +376,8 @@ func assertBrowserCompletionResponse(
 			}
 		} else {
 			knownScope := cookie.Name == adapteroidc.PreAuthCookieName || cookie.Name == adapteroidc.LoginCallbackCookieName ||
-				cookie.Name == adapteroidc.LoginInitiationCookieName
+				cookie.Name == adapteroidc.LoginInitiationCookieName ||
+				scenario == "no account" && cookie.Name == adapteroidc.LoginIntentCookieName
 			if !knownScope {
 				t.Fatal("unexpected transient cookie scope")
 			}
@@ -393,6 +398,21 @@ func assertBrowserCompletionResponse(
 	if scenario == "provider error" &&
 		(writer.Code != http.StatusForbidden || strings.Contains(writer.Body.String(), "access_denied")) {
 		t.Fatal("provider diagnostic or Session escaped no-grant response")
+	}
+	// Schema 339: the browser learns only that this sign-in has no account.
+	if scenario == "no account" {
+		found, _ := port.result.NoAccount()
+		want := `{"outcome":"no_account"`
+		if found.Connector() != "" {
+			want += `,"connector":"` + found.Connector() + `"`
+		}
+		if found.Email() != "" {
+			want += `,"email":"` + found.Email() + `"`
+		}
+		want += `,"signup_open":true}`
+		if writer.Code != http.StatusOK || writer.Body.String() != want {
+			t.Fatalf("no-account response = %d %s, want %s", writer.Code, writer.Body.String(), want)
+		}
 	}
 	if token := port.result.Issued().Token().Encoded(); token != "" && strings.Contains(writer.Body.String(), token) {
 		t.Fatal("bearer reached JSON")

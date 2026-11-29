@@ -52,7 +52,7 @@ func assertPostgreSQLBrowserCallback(
 		"issue evidence failure", "unknown failure commit", "delivery failure", "short write",
 		"continuation expired after commit", "backward clock after commit", "cookie subsecond after commit",
 		"canceled before response", "wrong response route after commit",
-		"response header budget after commit",
+		"response header budget after commit", "no account",
 	} {
 		t.Run("callback "+scenario, func(t *testing.T) {
 			params, nonce, startDeps := integrationCallbackStart(
@@ -60,7 +60,7 @@ func assertPostgreSQLBrowserCallback(
 				t,
 				store,
 				[]string{"ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "eea", "eeb",
-					"eec", "eed", "eee", "eef", "ef0", "ef1"}[index],
+					"eec", "eed", "eee", "eef", "ef0", "ef1", "ef2"}[index],
 			)
 			if scenario == "provider error" || scenario == "unknown failure commit" {
 				params.Kind, params.Code = oidcauth.CallbackProviderErrorReceived, oidcauth.Code{}
@@ -105,12 +105,14 @@ func assertPostgreSQLBrowserCallback(
 				VerifierCipher: startDeps.VerifierCipher, SubjectKeys: subjects, SessionKeys: sessions,
 				ProviderSessions: sid, Clock: clock, Observer: adapteroidc.NewCallbackTelemetry(),
 				SubjectObserver: adapteroidc.NewSubjectTelemetry(), IssueObserver: adapteroidc.NewIssueTelemetry(),
+				Signups: integrationNoAccountSignups(t, pool, scenario),
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			before := authAdmissionAuthorityCounts(ctx, t, admin)
 			identityBefore := integrationCallbackIdentityCounts(ctx, t, admin)
+			signupsBefore := integrationSignupCounts(ctx, t, admin)
 			port, writer, completionErr := integrationBrowserCompletion(request, t, integrationCompletionOptions{
 				params: params, service: service, scenario: scenario, clock: clock, cancel: cancel,
 			})
@@ -125,7 +127,7 @@ func assertPostgreSQLBrowserCallback(
 			confirmedIssue := scenario == "confirmed" || scenario == "delivery failure" || scenario == "short write" || responseSuppressed
 			issued := confirmedIssue || scenario == "unknown issue commit" || scenario == "canceled after issue commit"
 			terminal := scenario == "provider error" || scenario == "provider failure" || scenario == "missing subject" ||
-				scenario == "unknown failure commit"
+				scenario == "unknown failure commit" || scenario == "no account"
 			if confirmedIssue {
 				if callbackErr != nil || !result.Issued().IsValid() || result.Failure().IsValid() {
 					t.Fatalf("whole callback issuance failed: %v", callbackErr)
@@ -140,6 +142,17 @@ func assertPostgreSQLBrowserCallback(
 			} else if scenario == "provider error" {
 				if callbackErr != nil || !result.Failure().IsValid() || result.Issued().IsValid() {
 					t.Fatal("provider error did not confirm no-grant terminalization")
+				}
+			} else if scenario == "no account" {
+				// Schema 339: a sign-in by an unknown identity that did not
+				// choose sign-up ends like a provider error, with details.
+				found, ok := result.NoAccount()
+				if callbackErr != nil || !result.Failure().IsValid() || result.Issued().IsValid() || !ok ||
+					!found.SignupOpen() || found.Connector() != params.Route.ConnectorID() || found.Email() != "" {
+					t.Fatalf("no account did not confirm no-grant terminalization: %+v, %v", found, callbackErr)
+				}
+				if after := integrationSignupCounts(ctx, t, admin); after != signupsBefore {
+					t.Fatalf("a sign-in without sign-up created %v, had %v", after, signupsBefore)
 				}
 			} else if callbackErr == nil || !reflect.DeepEqual(result, oidcauth.CallbackResult{}) {
 				t.Fatal("failed or unknown callback released evidence")
@@ -305,7 +318,7 @@ func (provider *integrationCallbackProvider) Authenticate(
 	if provider.fault == "missing auth time" {
 		authTime = time.Time{}
 	}
-	if provider.fault == "missing subject" {
+	if provider.fault == "missing subject" || provider.fault == "no account" {
 		subject = "unbound-synthetic-subject"
 	}
 	// This is trusted controlled port evidence, NOT live signature/Google proof.
@@ -394,4 +407,34 @@ func (unit *integrationCallbackIssueUnit) Commit(ctx context.Context) error {
 		unit.owner.afterCommit()
 	}
 	return nil
+}
+
+// integrationNoAccountSignups gives the "no account" scenario a real sign-up
+// store (schema 339); the others keep sign-up off.
+func integrationNoAccountSignups(t *testing.T, pool *postgresadapter.Pool, scenario string) oidcauth.AccountSignupStore {
+	t.Helper()
+	if scenario != "no account" {
+		return nil
+	}
+	signups, err := postgresadapter.NewAccountSignupStore(pool,
+		postgresadapter.AccountSessionOptions{StatementTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second},
+		postgresadapter.SignupLimits{SourcePerDay: 1000, DeploymentPerHour: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signups
+}
+
+// integrationSignupCounts counts what a sign-up creates: Workspaces,
+// sign-up rows, consent rows and their evidence.
+func integrationSignupCounts(ctx context.Context, t *testing.T, admin *pgx.Conn) [4]int64 {
+	t.Helper()
+	var counts [4]int64
+	if err := admin.QueryRow(ctx, `SELECT (SELECT count(*) FROM mesh.workspace), (SELECT count(*) FROM mesh.account_signup),
+    (SELECT count(*) FROM mesh.account_consent),
+    (SELECT count(*) FROM mesh_audit.audit_event WHERE action = 'account.signed_up')`).Scan(
+		&counts[0], &counts[1], &counts[2], &counts[3]); err != nil {
+		t.Fatal(err)
+	}
+	return counts
 }
