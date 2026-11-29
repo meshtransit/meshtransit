@@ -153,7 +153,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 func (handler *Handler) binding(response http.ResponseWriter, request *http.Request) (string, error) {
 	value := ""
 	if cookie, err := request.Cookie(password.BindingCookie); err == nil {
-		if _, err := password.BindingDigest(cookie.Value); err == nil {
+		if password.ValidToken(cookie.Value) {
 			value = cookie.Value
 		}
 	}
@@ -161,7 +161,7 @@ func (handler *Handler) binding(response http.ResponseWriter, request *http.Requ
 		return value, nil
 	}
 	if value == "" {
-		fresh, _, err := password.NewToken()
+		fresh, err := password.NewToken()
 		if err != nil {
 			return "", err
 		}
@@ -221,10 +221,26 @@ func RecipientDigest(digestKey []byte, normalized string) []byte {
 	return digest(digestKey, "recipient", normalized)
 }
 
-func tokenDigestOf(token string) ([]byte, bool) {
-	sum, err := password.TokenDigest(token)
+// keyedDigest is what the store keeps of a token: keyed, so that rows
+// written with the database credential alone never match a token.
+func (handler *Handler) keyedDigest(purpose, token string) ([]byte, bool) {
+	sum, err := password.KeyedDigest(handler.options.Keys.Digest, purpose, token)
 	if err != nil {
 		return nil, false
 	}
 	return sum[:], true
+}
+
+// LoginCodeDigests are the stored digests of a login code and the browser
+// binding it was issued to (the Dex connector spends codes with them).
+func LoginCodeDigests(digestKey []byte, code, binding string) (codeDigest, bindingDigest []byte, err error) {
+	codeSum, err := password.KeyedDigest(digestKey, password.PurposeLoginCode, code)
+	if err != nil {
+		return nil, nil, err
+	}
+	bindingSum, err := password.KeyedDigest(digestKey, password.PurposeBinding, binding)
+	if err != nil {
+		return nil, nil, err
+	}
+	return codeSum[:], bindingSum[:], nil
 }

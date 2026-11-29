@@ -14,6 +14,7 @@ const (
 	identityMetricRouteToken         = "token"
 	identityMetricRouteKeys          = "keys"
 	identityMetricRouteConnectors    = "connectors"
+	identityMetricRoutePassword      = "password"
 	identityMetricRouteNotFound      = "not_found"
 )
 

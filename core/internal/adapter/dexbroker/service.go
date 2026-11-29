@@ -79,6 +79,7 @@ func NewService(
 	options.Clients = slices.Clone(options.Clients)
 	if options.PasswordConnector != nil {
 		connector := *options.PasswordConnector
+		connector.Peppers = slices.Clone(connector.Peppers)
 		options.PasswordConnector = &connector
 	}
 	return &Service{

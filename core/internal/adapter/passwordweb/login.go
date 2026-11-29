@@ -2,7 +2,6 @@ package passwordweb
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -180,14 +179,18 @@ func (handler *Handler) finishLogin(response http.ResponseWriter, request *http.
 	if password.NeedsRehash(record.PasswordHash, record.PepperID, handler.options.ActivePepper) {
 		handler.rehash(ctx, record, secret, now)
 	}
-	code, sum, err := password.NewToken()
-	bound, bindingErr := password.BindingDigest(attempt.binding)
-	if err != nil || bindingErr != nil {
-		handler.unavailable(response, "login", errors.Join(err, bindingErr))
+	code, err := password.NewToken()
+	if err != nil {
+		handler.unavailable(response, "login", err)
 		return
 	}
-	if err := handler.options.Store.IssueLoginCode(ctx, meshpass.LoginCode{Digest: sum[:],
-		AuthRequest: attempt.state, ConnectorID: handler.options.ConnectorID, BindingDigest: bound[:]}, record.ID,
+	codeDigest, bindingDigest, err := LoginCodeDigests(handler.options.Keys.Digest, code, attempt.binding)
+	if err != nil {
+		handler.unavailable(response, "login", err)
+		return
+	}
+	if err := handler.options.Store.IssueLoginCode(ctx, meshpass.LoginCode{Digest: codeDigest,
+		AuthRequest: attempt.state, ConnectorID: handler.options.ConnectorID, BindingDigest: bindingDigest}, record.ID,
 		now.Add(loginCodeLifetime)); err != nil {
 		handler.unavailable(response, "login", err)
 		return

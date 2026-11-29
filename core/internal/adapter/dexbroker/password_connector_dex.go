@@ -96,18 +96,13 @@ func (wrapper *passwordConnector) HandleCallback(
 	_ connector.Scopes, _ []byte, request *http.Request,
 ) (connector.Identity, error) {
 	query := request.URL.Query()
-	codeDigest, codeErr := password.TokenDigest(query.Get("code"))
+	code := query.Get("code")
 	cookie, cookieErr := request.Cookie(password.BindingCookie)
-	if codeErr != nil || cookieErr != nil {
-		return connector.Identity{}, errPasswordCode
-	}
-	bindingDigest, err := password.BindingDigest(cookie.Value)
-	if err != nil {
+	if cookieErr != nil || !password.ValidToken(code) || !password.ValidToken(cookie.Value) {
 		return connector.Identity{}, errPasswordCode
 	}
 	identity, ok, err := wrapper.backend.codes.ConsumeLoginCode(request.Context(), PasswordCode{
-		Digest: codeDigest[:], AuthRequest: query.Get("state"), ConnectorID: wrapper.id,
-		BindingDigest: bindingDigest[:],
+		Code: code, Binding: cookie.Value, AuthRequest: query.Get("state"), ConnectorID: wrapper.id,
 	}, wrapper.backend.now())
 	if err != nil {
 		return connector.Identity{}, errPasswordUnavailable

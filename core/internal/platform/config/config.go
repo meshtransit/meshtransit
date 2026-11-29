@@ -434,8 +434,14 @@ func Load(lookup LookupFunc) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if mailConfig != nil && (role != app.RoleAll && role != app.RoleAPI || privateLoginFile == nil) {
+	// Password sign-in mails its links from the identity role, and needs mail.
+	passwordSignIn := identityConfig != nil && identityConfig.PasswordConnector != nil
+	coreMail := (role == app.RoleAll || role == app.RoleAPI) && privateLoginFile != nil
+	if mailConfig != nil && !coreMail && !passwordSignIn || mailConfig == nil && passwordSignIn {
 		return Config{}, settingError(envMailTransport)
+	}
+	if passwordSignIn {
+		identityConfig.Mail = mailConfig
 	}
 	interchangeConfig, err := loadInterchangeConfig(lookup)
 	if err != nil {

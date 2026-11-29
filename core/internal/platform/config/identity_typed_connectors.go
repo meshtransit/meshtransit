@@ -57,61 +57,89 @@ type identityConnectorEntry struct {
 	ClientID         string `json:"client_id"`
 	ClientSecretFile string `json:"client_secret_file"`
 	Tenant           string `json:"tenant"`
+	identityPasswordFields
+}
+
+// identityConnectorSet is what the connectors file holds: typed connectors
+// and at most one password connector.
+type identityConnectorSet struct {
+	typed    []IdentityTypedConnectorConfig
+	password *IdentityPasswordConnectorConfig
 }
 
 var errIdentityConnectorsFile = errors.New("invalid identity connectors file")
 
-// loadIdentityTypedConnectors reads the optional connectors file. oidcID is
-// the generic-OIDC connector's ID, which no typed connector may reuse.
-func loadIdentityTypedConnectors(lookup LookupFunc, oidcID string) ([]IdentityTypedConnectorConfig, error) {
+// loadIdentityConnectorsFile reads the optional connectors file. oidcID is
+// the generic-OIDC connector's ID, which no other connector may reuse.
+func loadIdentityConnectorsFile(lookup LookupFunc, oidcID string) (identityConnectorSet, error) {
 	path, present := lookup(envIdentityConnectorsFile)
 	if !present {
-		return nil, nil
+		return identityConnectorSet{}, nil
 	}
 	if validateFilePath(path) != nil {
-		return nil, settingError(envIdentityConnectorsFile)
+		return identityConnectorSet{}, settingError(envIdentityConnectorsFile)
 	}
 	contents, err := readBoundedRegularFile(path, maximumIdentityConnectorsFileBytes)
 	if err != nil {
-		return nil, settingError(envIdentityConnectorsFile)
+		return identityConnectorSet{}, settingError(envIdentityConnectorsFile)
 	}
-	connectors, err := parseIdentityTypedConnectors(contents, oidcID)
+	connectors, err := parseIdentityConnectorsFile(contents, oidcID)
 	if err != nil {
-		return nil, settingError(envIdentityConnectorsFile)
+		return identityConnectorSet{}, settingError(envIdentityConnectorsFile)
 	}
 	return connectors, nil
 }
 
-func parseIdentityTypedConnectors(contents []byte, oidcID string) ([]IdentityTypedConnectorConfig, error) {
+func parseIdentityConnectorsFile(contents []byte, oidcID string) (identityConnectorSet, error) {
 	decoder := json.NewDecoder(bytes.NewReader(contents))
 	decoder.DisallowUnknownFields()
 	var file identityConnectorsFile
 	if err := decoder.Decode(&file); err != nil {
-		return nil, errIdentityConnectorsFile
+		return identityConnectorSet{}, errIdentityConnectorsFile
 	}
 	if decoder.More() || file.Version != identityConnectorsFileVersion ||
 		len(file.Connectors) == 0 || len(file.Connectors) > maximumIdentityTypedConnectors {
-		return nil, errIdentityConnectorsFile
+		return identityConnectorSet{}, errIdentityConnectorsFile
 	}
 	seen := map[string]struct{}{oidcID: {}}
-	connectors := make([]IdentityTypedConnectorConfig, 0, len(file.Connectors))
+	set := identityConnectorSet{typed: make([]IdentityTypedConnectorConfig, 0, len(file.Connectors))}
 	for _, entry := range file.Connectors {
-		connector, err := typedConnectorFromEntry(entry)
-		if err != nil {
-			return nil, err
+		if _, duplicate := seen[entry.ID]; duplicate {
+			return identityConnectorSet{}, errIdentityConnectorsFile
 		}
-		if _, duplicate := seen[connector.ID]; duplicate {
-			return nil, errIdentityConnectorsFile
+		seen[entry.ID] = struct{}{}
+		if err := set.add(entry); err != nil {
+			return identityConnectorSet{}, err
 		}
-		seen[connector.ID] = struct{}{}
-		connectors = append(connectors, connector)
 	}
-	return connectors, nil
+	return set, nil
+}
+
+// add adds one entry: the password connector at most once.
+func (set *identityConnectorSet) add(entry identityConnectorEntry) error {
+	if entry.Type == IdentityConnectorPassword {
+		if set.password != nil {
+			return errIdentityConnectorsFile
+		}
+		connector, err := passwordConnectorFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		set.password = &connector
+		return nil
+	}
+	connector, err := typedConnectorFromEntry(entry)
+	if err != nil {
+		return err
+	}
+	set.typed = append(set.typed, connector)
+	return nil
 }
 
 func typedConnectorFromEntry(entry identityConnectorEntry) (IdentityTypedConnectorConfig, error) {
 	if !identityConnectorIDPattern.MatchString(entry.ID) || validateIdentityDisplayName(entry.DisplayName) != nil ||
-		entry.Generation == 0 || validateIdentityClientID(entry.ClientID) != nil {
+		entry.Generation == 0 || validateIdentityClientID(entry.ClientID) != nil ||
+		entry.isSet() {
 		return IdentityTypedConnectorConfig{}, errIdentityConnectorsFile
 	}
 	switch entry.Type {

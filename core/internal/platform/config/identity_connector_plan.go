@@ -33,13 +33,20 @@ func LoadIdentityConnectorPlan(lookup LookupFunc) (IdentityConnectorPlan, error)
 	if err != nil {
 		return IdentityConnectorPlan{}, settingError(envIdentityOIDCConnectorID)
 	}
-	typed, err := loadIdentityTypedConnectors(lookup, id)
+	set, err := loadIdentityConnectorsFile(lookup, id)
 	if err != nil {
 		return IdentityConnectorPlan{}, err
 	}
-	plan := IdentityConnectorPlan{Template: template, Connectors: make([]signin.Connector, 0, len(typed))}
-	for _, connector := range typed {
+	plan := IdentityConnectorPlan{Template: template, Connectors: make([]signin.Connector, 0, len(set.typed)+1)}
+	for _, connector := range set.typed {
 		value, err := signin.NewTyped(connector.ID, signin.Kind(connector.Kind), connector.DisplayName)
+		if err != nil {
+			return IdentityConnectorPlan{}, settingError(envIdentityConnectorsFile)
+		}
+		plan.Connectors = append(plan.Connectors, value)
+	}
+	if set.password != nil {
+		value, err := signin.NewTyped(set.password.ID, signin.Password, set.password.DisplayName)
 		if err != nil {
 			return IdentityConnectorPlan{}, settingError(envIdentityConnectorsFile)
 		}

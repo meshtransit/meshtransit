@@ -272,7 +272,11 @@ func TestCSRFProof(t *testing.T) {
 }
 
 func knownLink(store *fakeStore, purpose, email string) string {
-	token, sum, err := password.NewToken()
+	token, err := password.NewToken()
+	if err != nil {
+		panic(err)
+	}
+	sum, err := password.KeyedDigest(testKeys().Digest, password.PurposeEmailLink, token)
 	if err != nil {
 		panic(err)
 	}

@@ -73,16 +73,61 @@ type IdentityServerOptions struct {
 	ReloadPEM PEMReader
 	// Logger records reloads; nil discards.
 	Logger *slog.Logger
+	// PasswordPages, when set, serves <issuer>/password/{login, register,
+	// verify, forgot, reset}: the email-and-password pages, with their own
+	// content security policy.
+	PasswordPages http.Handler
 }
 
 type identityRoute struct {
 	methods    string
 	allowQuery bool
 	tokenBody  bool
-	metric     string
+	// formBody routes take a bounded form body on POST and are served by
+	// the password pages.
+	formBody bool
+	metric   string
 	// static, when set, is the whole JSON answer, served without the broker.
 	static []byte
 }
+
+// addIdentityDirectoryRoute serves the connector directory, when given.
+func addIdentityDirectoryRoute(routes map[string]identityRoute, prefix string, directory []byte) error {
+	if len(directory) == 0 {
+		return nil
+	}
+	if len(directory) > maximumIdentityConnectorDirectoryBytes || !json.Valid(directory) {
+		return ErrInvalidIdentityServer
+	}
+	routes[prefix+identityConnectorDirectoryPath] = identityRoute{
+		methods: http.MethodGet + ", " + http.MethodHead, metric: identityMetricRouteConnectors,
+		static: slices.Clone(directory),
+	}
+	return nil
+}
+
+// addIdentityPasswordRoutes adds the password pages' routes when pages are
+// served.
+func addIdentityPasswordRoutes(routes map[string]identityRoute, prefix string, pages http.Handler) error {
+	if pages == nil {
+		return nil
+	}
+	if nilHTTPHandler(pages) {
+		return ErrInvalidIdentityServer
+	}
+	for _, name := range identityPasswordPages {
+		routes[prefix+"/password/"+name] = identityRoute{
+			methods: http.MethodGet + ", " + http.MethodPost, allowQuery: true, formBody: true,
+			metric: identityMetricRoutePassword,
+		}
+	}
+	return nil
+}
+
+// identityPasswordPages are the password pages' paths under the issuer.
+var identityPasswordPages = []string{"login", "register", "verify", "forgot", "reset"}
+
+const maximumIdentityFormBodyBytes = 8 * 1024
 
 // IdentityServer owns the private broker listener. It exposes only the exact
 // OIDC endpoints required by Core and joins all connections before Done.
@@ -91,12 +136,16 @@ type IdentityServer struct {
 	tlsConfig    *tls.Config
 	certificates *certreload.Source // nil without ReloadPEM
 	handler      http.Handler
+	pages        http.Handler // nil without password pages
 	routes       map[string]identityRoute
 	issuerHost   string
 	address      string
 	timeout      time.Duration
 	connections  int
 	concurrency  chan struct{}
+	// pageSlots bound the password pages to a quarter of the requests, so
+	// anonymous form posts never starve the OIDC routes.
+	pageSlots    chan struct{}
 	telemetry    *IdentityTelemetry
 	connectionWG sync.WaitGroup
 
@@ -134,15 +183,11 @@ func NewIdentityServer(options IdentityServerOptions) (*IdentityServer, error) {
 	if err != nil {
 		return nil, ErrInvalidIdentityServer
 	}
-	if len(options.ConnectorDirectory) != 0 {
-		if len(options.ConnectorDirectory) > maximumIdentityConnectorDirectoryBytes ||
-			!json.Valid(options.ConnectorDirectory) {
-			return nil, ErrInvalidIdentityServer
-		}
-		routes[issuer.Path+identityConnectorDirectoryPath] = identityRoute{
-			methods: http.MethodGet + ", " + http.MethodHead, metric: identityMetricRouteConnectors,
-			static: slices.Clone(options.ConnectorDirectory),
-		}
+	if err := addIdentityDirectoryRoute(routes, issuer.Path, options.ConnectorDirectory); err != nil {
+		return nil, err
+	}
+	if err := addIdentityPasswordRoutes(routes, issuer.Path, options.PasswordPages); err != nil {
+		return nil, err
 	}
 	certificate, err := serverCertificate(
 		options.CertificatePEM,
@@ -153,10 +198,11 @@ func NewIdentityServer(options IdentityServerOptions) (*IdentityServer, error) {
 		return nil, errors.Join(ErrInvalidIdentityServer, err)
 	}
 	owner := &IdentityServer{
-		handler: options.Handler, routes: routes, issuerHost: issuer.Host,
+		handler: options.Handler, pages: options.PasswordPages, routes: routes, issuerHost: issuer.Host,
 		address: options.Address, timeout: options.RequestTimeout,
 		connections: options.MaxConnections,
 		concurrency: make(chan struct{}, options.MaxConcurrentRequests),
+		pageSlots:   make(chan struct{}, max(options.MaxConcurrentRequests/4, 1)),
 		telemetry:   newIdentityTelemetry(options.MaxConnections, options.MaxConcurrentRequests),
 		tlsConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}, SessionTicketsDisabled: true,
@@ -391,21 +437,8 @@ func (owner *IdentityServer) ServeHTTP(response http.ResponseWriter, request *ht
 		http.Error(secured, "bad request", http.StatusBadRequest)
 		return
 	}
-	if !route.tokenBody && (request.ContentLength != 0 || len(request.TransferEncoding) != 0) {
-		http.Error(secured, "bad request", http.StatusBadRequest)
+	if !owner.boundBody(secured, request, route) {
 		return
-	}
-	if route.tokenBody {
-		mediaType, parameters, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-		if err != nil || mediaType != identityFormContentType || len(parameters) != 0 {
-			http.Error(secured, "unsupported media type", http.StatusUnsupportedMediaType)
-			return
-		}
-		if request.ContentLength > maximumIdentityTokenBodyBytes {
-			http.Error(secured, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		request.Body = http.MaxBytesReader(secured, request.Body, maximumIdentityTokenBodyBytes)
 	}
 	if route.static != nil {
 		secured.Header().Set("Content-Type", "application/json")
@@ -417,6 +450,22 @@ func (owner *IdentityServer) ServeHTTP(response http.ResponseWriter, request *ht
 		return
 	}
 	stripIdentityForwardingHeaders(request.Header)
+	owner.serveAdmitted(secured, request, route)
+}
+
+// serveAdmitted runs the handler within the request slots (the password
+// pages first take one of their own), or refuses at once when none is free.
+func (owner *IdentityServer) serveAdmitted(secured *identityResponseWriter, request *http.Request,
+	route identityRoute) {
+	if route.formBody {
+		select {
+		case owner.pageSlots <- struct{}{}:
+			defer func() { <-owner.pageSlots }()
+		default:
+			owner.refuseSaturated(secured)
+			return
+		}
+	}
 	select {
 	case owner.concurrency <- struct{}{}:
 		owner.telemetry.requestOpened()
@@ -425,22 +474,69 @@ func (owner *IdentityServer) ServeHTTP(response http.ResponseWriter, request *ht
 			<-owner.concurrency
 		}()
 	default:
-		owner.telemetry.requestSaturated()
-		secured.Header().Set("Retry-After", "1")
-		http.Error(secured, "too many requests", http.StatusTooManyRequests)
+		owner.refuseSaturated(secured)
 		return
 	}
 	requestCtx, cancel := context.WithTimeout(request.Context(), owner.timeout)
 	defer cancel()
+	if route.formBody {
+		// The pages set their own policy (a style hash, Turnstile).
+		secured.pagePolicy = true
+		owner.pages.ServeHTTP(secured, request.WithContext(requestCtx))
+		return
+	}
 	owner.handler.ServeHTTP(secured, request.WithContext(requestCtx))
+}
+
+func (owner *IdentityServer) refuseSaturated(response http.ResponseWriter) {
+	owner.telemetry.requestSaturated()
+	response.Header().Set("Retry-After", "1")
+	http.Error(response, "too many requests", http.StatusTooManyRequests)
+}
+
+// boundBody admits a body only where the route takes one: the token form,
+// or a password page's POST form, each bounded.
+func (owner *IdentityServer) boundBody(response http.ResponseWriter, request *http.Request,
+	route identityRoute) bool {
+	limit := int64(0)
+	switch {
+	case route.tokenBody:
+		limit = maximumIdentityTokenBodyBytes
+	case route.formBody && request.Method == http.MethodPost:
+		limit = maximumIdentityFormBodyBytes
+	}
+	if limit == 0 {
+		if request.ContentLength != 0 || len(request.TransferEncoding) != 0 {
+			http.Error(response, "bad request", http.StatusBadRequest)
+			return false
+		}
+		return true
+	}
+	mediaType, parameters, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != identityFormContentType || len(parameters) != 0 {
+		http.Error(response, "unsupported media type", http.StatusUnsupportedMediaType)
+		return false
+	}
+	if request.ContentLength > limit {
+		http.Error(response, "request body too large", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	request.Body = http.MaxBytesReader(response, request.Body, limit)
+	return true
 }
 
 func identityMethodAllowed(methods, method string) bool {
 	if methods == method {
 		return true
 	}
-	return methods == http.MethodGet+", "+http.MethodHead &&
-		(method == http.MethodGet || method == http.MethodHead)
+	switch methods {
+	case http.MethodGet + ", " + http.MethodHead:
+		return method == http.MethodGet || method == http.MethodHead
+	case http.MethodGet + ", " + http.MethodPost:
+		return method == http.MethodGet || method == http.MethodPost
+	default:
+		return false
+	}
 }
 
 func stripIdentityForwardingHeaders(header http.Header) {
@@ -456,6 +552,8 @@ func stripIdentityForwardingHeaders(header http.Header) {
 
 type identityResponseWriter struct {
 	http.ResponseWriter
+	// pagePolicy keeps a content security policy the handler set.
+	pagePolicy bool
 }
 
 func (writer *identityResponseWriter) WriteHeader(statusCode int) {
@@ -475,7 +573,9 @@ func (writer *identityResponseWriter) apply() {
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Frame-Options", "DENY")
-	header.Set("Content-Security-Policy", identityContentSecurityPolicy)
+	if !writer.pagePolicy || header.Get("Content-Security-Policy") == "" {
+		header.Set("Content-Security-Policy", identityContentSecurityPolicy)
+	}
 	header.Set("Strict-Transport-Security", identityStrictTransportPolicy)
 	header.Set("Cross-Origin-Opener-Policy", "same-origin")
 	header.Set("Cross-Origin-Resource-Policy", "same-origin")

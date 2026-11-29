@@ -54,6 +54,13 @@ func NewPepper(id string, key []byte) (*Pepper, error) {
 	return pepper, nil
 }
 
+// Clear wipes the key; the pepper checks nothing after.
+func (pepper *Pepper) Clear() {
+	if pepper != nil {
+		clear(pepper.key[:])
+	}
+}
+
 // String names the key only.
 func (pepper *Pepper) String() string { return "password.Pepper(" + pepper.safeID() + ")" }
 

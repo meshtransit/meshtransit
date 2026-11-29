@@ -37,9 +37,7 @@ func (codes *fakeCodes) ConsumeLoginCode(_ context.Context, code PasswordCode, _
 	if codes.err != nil {
 		return PasswordIdentity{}, false, codes.err
 	}
-	if string(code.Digest) != string(codes.want.Digest) || code.AuthRequest != codes.want.AuthRequest ||
-		code.ConnectorID != codes.want.ConnectorID ||
-		string(code.BindingDigest) != string(codes.want.BindingDigest) {
+	if code != codes.want {
 		return PasswordIdentity{}, false, nil
 	}
 	return PasswordIdentity{ID: "01890f00-0000-7000-8000-0000000000a1", Email: "Ann@x.test",
@@ -81,10 +79,10 @@ func passwordCallback(ctx context.Context, code, state, binding string) *http.Re
 
 func TestPasswordConnectorSpendsBoundCode(t *testing.T) {
 	t.Parallel()
-	code, codeDigest, _ := password.NewToken()
-	binding, bindingDigest, _ := password.NewToken()
-	codes := &fakeCodes{want: PasswordCode{Digest: codeDigest[:], AuthRequest: "req1", ConnectorID: "password",
-		BindingDigest: bindingDigest[:]}}
+	code, _ := password.NewToken()
+	binding, _ := password.NewToken()
+	codes := &fakeCodes{want: PasswordCode{Code: code, Binding: binding, AuthRequest: "req1",
+		ConnectorID: "password"}}
 	opened := openPasswordConnector(t, codes)
 	loginURL, data, err := opened.LoginURL(connector.Scopes{}, "https://id.example.test/dex/callback", "req1")
 	if err != nil || data != nil || loginURL != "https://id.example.test/dex/password/login?state=req1" {
@@ -95,7 +93,7 @@ func TestPasswordConnectorSpendsBoundCode(t *testing.T) {
 		identity.Email != "Ann@x.test" || identity.Username != "Ann Lee" {
 		t.Fatalf("identity %+v, %v", identity, err)
 	}
-	other, _, _ := password.NewToken()
+	other, _ := password.NewToken()
 	for name, request := range map[string]*http.Request{
 		"another browser":  passwordCallback(t.Context(), code, "req1", other),
 		"no browser":       passwordCallback(t.Context(), code, "req1", ""),
@@ -144,11 +142,20 @@ func TestPasswordConnectorJoinsTheFingerprint(t *testing.T) {
 	t.Parallel()
 	options := ServiceOptions{Issuer: "https://id.example.test/dex"}
 	plain := fingerprintConfiguration(options, componentConfiguration{})
-	connector := componentPasswordConnector{id: "password", displayName: "Email", generation: 1}
+	connector := componentPasswordConnector{id: "password", displayName: "Email", generation: 1,
+		settings: []string{"open", "12", "pepper-1", "", "csrf", "digest", "mail", "pepper=pepper-1", "pepper"}}
 	with := fingerprintConfiguration(options, componentConfiguration{password: &connector})
 	renamed := connector
 	renamed.displayName = "Email and password"
 	withRenamed := fingerprintConfiguration(options, componentConfiguration{password: &renamed})
+	for index := range connector.settings {
+		changed := connector
+		changed.settings = append([]string(nil), connector.settings...)
+		changed.settings[index] += "x"
+		if fingerprintConfiguration(options, componentConfiguration{password: &changed}) == with {
+			t.Errorf("setting %d does not change the fingerprint", index)
+		}
+	}
 	// The code store is a runtime dependency and never joins the fingerprint.
 	handled := connector
 	handled.codes = &fakeCodes{}
@@ -160,15 +167,23 @@ func TestPasswordConnectorJoinsTheFingerprint(t *testing.T) {
 
 func TestPasswordConnectorSharesTheConnectorIDSpace(t *testing.T) {
 	t.Parallel()
-	valid := &PasswordConnectorOptions{ID: "password", DisplayName: "Email", Generation: 1}
+	valid := &PasswordConnectorOptions{ID: "password", DisplayName: "Email", Generation: 1, Registration: "open",
+		MinimumLength: 12, Peppers: []PasswordPepperOptions{{ID: "pepper-1"}}, ActivePepper: "pepper-1"}
 	if !validPasswordConnector(valid, map[string]struct{}{"google-v1": {}}) || !validPasswordConnector(nil, nil) {
 		t.Fatal("valid password connector refused")
 	}
 	for name, connector := range map[string]*PasswordConnectorOptions{
-		"the OIDC connector's ID": {ID: "google-v1", DisplayName: "Email", Generation: 1},
-		"generation zero":         {ID: "password", DisplayName: "Email"},
-		"no display name":         {ID: "password", Generation: 1},
-		"bad ID":                  {ID: "Pass Word", DisplayName: "Email", Generation: 1},
+		"the OIDC connector's ID": withPassword(valid, func(o *PasswordConnectorOptions) { o.ID = "google-v1" }),
+		"generation zero":         withPassword(valid, func(o *PasswordConnectorOptions) { o.Generation = 0 }),
+		"no display name":         withPassword(valid, func(o *PasswordConnectorOptions) { o.DisplayName = "" }),
+		"bad ID":                  withPassword(valid, func(o *PasswordConnectorOptions) { o.ID = "Pass Word" }),
+		"long ID":                 withPassword(valid, func(o *PasswordConnectorOptions) { o.ID = strings.Repeat("a", 64) }),
+		"invitation mode":         withPassword(valid, func(o *PasswordConnectorOptions) { o.Registration = "invitation" }),
+		"short minimum":           withPassword(valid, func(o *PasswordConnectorOptions) { o.MinimumLength = 6 }),
+		"active pepper missing":   withPassword(valid, func(o *PasswordConnectorOptions) { o.ActivePepper = "pepper-2" }),
+		"duplicate pepper": withPassword(valid, func(o *PasswordConnectorOptions) {
+			o.Peppers = []PasswordPepperOptions{{ID: "pepper-1"}, {ID: "pepper-1"}}
+		}),
 	} {
 		if validPasswordConnector(connector, map[string]struct{}{"google-v1": {}}) {
 			t.Errorf("%s accepted", name)
@@ -230,16 +245,16 @@ type acceptingCodes struct {
 	issued map[string]PasswordCode
 }
 
-func (codes *acceptingCodes) issue(t *testing.T, authRequest string, bindingDigest []byte) string {
+func (codes *acceptingCodes) issue(t *testing.T, authRequest, binding string) string {
 	t.Helper()
-	code, digest, err := password.NewToken()
+	code, err := password.NewToken()
 	if err != nil {
 		t.Fatal(err)
 	}
 	codes.mu.Lock()
 	defer codes.mu.Unlock()
-	codes.issued[string(digest[:])] = PasswordCode{Digest: digest[:], AuthRequest: authRequest,
-		ConnectorID: "password", BindingDigest: bindingDigest}
+	codes.issued[code] = PasswordCode{Code: code, Binding: binding, AuthRequest: authRequest,
+		ConnectorID: "password"}
 	return code
 }
 
@@ -247,12 +262,11 @@ func (codes *acceptingCodes) ConsumeLoginCode(_ context.Context, code PasswordCo
 	PasswordIdentity, bool, error) {
 	codes.mu.Lock()
 	defer codes.mu.Unlock()
-	issued, ok := codes.issued[string(code.Digest)]
-	if !ok || issued.AuthRequest != code.AuthRequest || issued.ConnectorID != code.ConnectorID ||
-		string(issued.BindingDigest) != string(code.BindingDigest) {
+	issued, ok := codes.issued[code.Code]
+	if !ok || issued != code {
 		return PasswordIdentity{}, false, nil
 	}
-	delete(codes.issued, string(code.Digest))
+	delete(codes.issued, code.Code)
 	return PasswordIdentity{ID: "01890f00-0000-7000-8000-0000000000a1", Email: "ann@x.test",
 		DisplayName: "Ann"}, true, nil
 }
@@ -278,9 +292,9 @@ func TestPasswordConnectorSignsInThroughDex(t *testing.T) {
 	registerRuntimeCleanup(t, runtime, serverStorage)
 
 	state := passwordLoginState(t, runtime)
-	binding, bindingDigest, _ := password.NewToken()
-	code := codes.issue(t, state, bindingDigest[:])
-	other, _, _ := password.NewToken()
+	binding, _ := password.NewToken()
+	code := codes.issue(t, state, binding)
+	other, _ := password.NewToken()
 	if location := servePasswordCallback(t, runtime, code, state, other); strings.HasPrefix(location,
 		"https://app.example/") {
 		t.Fatal("a code from another browser signed in")
@@ -332,4 +346,10 @@ func servePasswordCallback(t *testing.T, runtime *Runtime, code, state, binding 
 	response := httptest.NewRecorder()
 	runtime.ServeHTTP(response, request)
 	return response.Header().Get("Location")
+}
+
+func withPassword(base *PasswordConnectorOptions, change func(*PasswordConnectorOptions)) *PasswordConnectorOptions {
+	copied := *base
+	change(&copied)
+	return &copied
 }

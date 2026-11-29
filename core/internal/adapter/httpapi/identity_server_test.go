@@ -630,3 +630,167 @@ func TestIdentityServerServesTheConnectorDirectoryItself(t *testing.T) {
 		t.Fatalf("without a directory: %d, want 404", response.Code)
 	}
 }
+
+func TestIdentityServerRoutesThePasswordPages(t *testing.T) {
+	t.Parallel()
+	var brokerCalls, pageCalls atomic.Int64
+	broker := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { brokerCalls.Add(1) })
+	pages := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		pageCalls.Add(1)
+		response.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'sha256-page'")
+		if request.Method == http.MethodPost {
+			if _, err := io.ReadAll(request.Body); err != nil {
+				response.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+		}
+		response.WriteHeader(http.StatusOK)
+	})
+	options := identityServerTestOptions(t, broker)
+	options.PasswordPages = pages
+	server, err := NewIdentityServer(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := func(body string) *http.Request {
+		request := identityServerTestRequest(t, http.MethodPost, "/oauth2/password/login", strings.NewReader(body))
+		request.Header.Set("Content-Type", identityFormContentType)
+		return request
+	}
+	jsonBody := form(`{}`)
+	jsonBody.Header.Set("Content-Type", "application/json")
+	getWithBody := identityServerTestRequest(t, http.MethodGet, "/oauth2/password/login", strings.NewReader("x"))
+	for name, test := range map[string]struct {
+		request *http.Request
+		want    int
+	}{
+		"GET a page":           {identityServerTestRequest(t, http.MethodGet, "/oauth2/password/login?state=abc", nil), 200},
+		"POST a form":          {form("email=a%40x.test"), 200},
+		"every page is routed": {identityServerTestRequest(t, http.MethodGet, "/oauth2/password/reset?t=x", nil), 200},
+		"unknown page":         {identityServerTestRequest(t, http.MethodGet, "/oauth2/password/other", nil), 404},
+		"JSON body":            {jsonBody, http.StatusUnsupportedMediaType},
+		"oversized form":       {form(strings.Repeat("x", maximumIdentityFormBodyBytes+1)), http.StatusRequestEntityTooLarge},
+		"GET with a body":      {getWithBody, http.StatusBadRequest},
+		"PUT":                  {identityServerTestRequest(t, http.MethodPut, "/oauth2/password/login", nil), 405},
+	} {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, test.request)
+		if response.Code != test.want {
+			t.Errorf("%s = %d, want %d", name, response.Code, test.want)
+		}
+		if test.want == http.StatusOK &&
+			response.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'sha256-page'" {
+			t.Errorf("%s: the page's policy was replaced: %q", name, response.Header().Get("Content-Security-Policy"))
+		}
+	}
+	if brokerCalls.Load() != 0 || pageCalls.Load() != 3 {
+		t.Fatalf("broker %d, pages %d", brokerCalls.Load(), pageCalls.Load())
+	}
+	plain, err := NewIdentityServer(identityServerTestOptions(t, broker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	plain.ServeHTTP(response, identityServerTestRequest(t, http.MethodGet, "/oauth2/password/login", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("without password pages: %d, want 404", response.Code)
+	}
+	broker404 := httptest.NewRecorder()
+	server.ServeHTTP(broker404, identityServerTestRequest(t, http.MethodGet, "/oauth2/password/other", nil))
+	if broker404.Header().Get("Content-Security-Policy") != identityContentSecurityPolicy {
+		t.Fatal("a refused request lost the broker's policy")
+	}
+}
+
+func TestIdentityServerPasswordPagesHaveTheirOwnSlots(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	pages := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/oauth2/password/login" {
+			entered <- struct{}{}
+			<-release
+		}
+		response.WriteHeader(http.StatusOK)
+	})
+	broker := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.WriteHeader(http.StatusOK)
+	})
+	options := identityServerTestOptions(t, broker) // four requests, so one page slot
+	options.PasswordPages = pages
+	server, err := NewIdentityServer(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.ServeHTTP(httptest.NewRecorder(), identityServerTestRequest(t, http.MethodGet,
+			"/oauth2/password/login?state=abc", nil))
+	}()
+	<-entered
+	second := httptest.NewRecorder()
+	server.ServeHTTP(second, identityServerTestRequest(t, http.MethodGet, "/oauth2/password/forgot", nil))
+	if second.Code != http.StatusTooManyRequests {
+		t.Errorf("a second page while the slot is taken = %d, want 429", second.Code)
+	}
+	discovery := httptest.NewRecorder()
+	server.ServeHTTP(discovery, identityServerTestRequest(t, http.MethodGet,
+		"/oauth2/.well-known/openid-configuration", nil))
+	if discovery.Code != http.StatusOK {
+		t.Errorf("the broker while pages are busy = %d, want 200", discovery.Code)
+	}
+	close(release)
+	<-done
+}
+
+func TestIdentityServerPasswordPageEdges(t *testing.T) {
+	t.Parallel()
+	pages := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.WriteHeader(http.StatusOK) // sets no policy of its own
+	})
+	options := identityServerTestOptions(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	options.PasswordPages = pages
+	server, err := NewIdentityServer(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	charset := identityServerTestRequest(t, http.MethodPost, "/oauth2/password/login", strings.NewReader("a=b"))
+	charset.Header.Set("Content-Type", identityFormContentType+"; charset=utf-8")
+	chunked := identityServerTestRequest(t, http.MethodPost, "/oauth2/password/login",
+		strings.NewReader(strings.Repeat("x", maximumIdentityFormBodyBytes+1)))
+	chunked.ContentLength, chunked.TransferEncoding = -1, []string{"chunked"}
+	chunked.Header.Set("Content-Type", identityFormContentType)
+	for name, test := range map[string]struct {
+		request *http.Request
+		want    int
+	}{
+		"HEAD":                {identityServerTestRequest(t, http.MethodHead, "/oauth2/password/login", nil), 405},
+		"charset parameter":   {charset, http.StatusUnsupportedMediaType},
+		"page without policy": {identityServerTestRequest(t, http.MethodGet, "/oauth2/password/forgot", nil), 200},
+	} {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, test.request)
+		if response.Code != test.want {
+			t.Errorf("%s = %d, want %d", name, response.Code, test.want)
+		}
+		if response.Header().Get("Content-Security-Policy") != identityContentSecurityPolicy {
+			t.Errorf("%s lost the broker's policy", name)
+		}
+	}
+	// A chunked body over the bound is cut off where the page reads it.
+	response := httptest.NewRecorder()
+	reader := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if _, err := io.ReadAll(request.Body); err != nil {
+			response.WriteHeader(http.StatusRequestEntityTooLarge)
+		}
+	})
+	options.PasswordPages = reader
+	bounded, err := NewIdentityServer(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounded.ServeHTTP(response, chunked)
+	if response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("chunked oversized body = %d", response.Code)
+	}
+}

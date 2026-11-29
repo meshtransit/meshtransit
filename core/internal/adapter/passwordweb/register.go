@@ -67,9 +67,13 @@ func (handler *Handler) validForm(request *http.Request, binding, name string) b
 
 func (handler *Handler) requestRegistration(request *http.Request, email password.Email) error {
 	now := handler.options.Now()
-	token, sum, err := password.NewToken()
+	token, err := password.NewToken()
 	if err != nil {
 		return err
+	}
+	sum, ok := handler.keyedDigest(password.PurposeEmailLink, token)
+	if !ok {
+		return password.ErrInvalidToken
 	}
 	recipient := handler.recipientDigest(email.Normalized)
 	sealed, err := sealMail(handler.options.Keys.Mail, recipient, mailPayload{Token: token, Recipient: email.Address})
@@ -77,7 +81,7 @@ func (handler *Handler) requestRegistration(request *http.Request, email passwor
 		return err
 	}
 	return handler.options.Store.RequestRegistration(request.Context(), meshpass.RegistrationRequest{
-		Email: email.Address, Normalized: email.Normalized, TokenDigest: sum[:], ExpiresAt: now.Add(registerLinkLife),
+		Email: email.Address, Normalized: email.Normalized, TokenDigest: sum, ExpiresAt: now.Add(registerLinkLife),
 		Now: now, RecipientDigest: recipient, PayloadEnc: sealed, Caps: handler.mailCaps(email.Normalized, now),
 	})
 }

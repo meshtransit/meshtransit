@@ -167,19 +167,9 @@ func newOIDCOutboundHTTPClients(
 		owned.clients[connector.id] = client
 		owned.transports = append(owned.transports, transport)
 	}
-	for _, connector := range configuration.typed {
-		client, transport, err := newTypedOutboundHTTPClient(lifetime, connector.kind)
-		if err != nil {
-			owned.close()
-			return nil, errOutboundHTTPPolicy
-		}
-		if _, exists := owned.clients[connector.id]; exists {
-			transport.CloseIdleConnections()
-			owned.close()
-			return nil, errOutboundHTTPPolicy
-		}
-		owned.clients[connector.id] = client
-		owned.transports = append(owned.transports, transport)
+	if err := owned.addTypedClients(lifetime, configuration.typed); err != nil {
+		owned.close()
+		return nil, err
 	}
 	if err := owned.addPasswordBackend(configuration.password); err != nil {
 		owned.close()
@@ -188,16 +178,33 @@ func newOIDCOutboundHTTPClients(
 	return owned, nil
 }
 
+// addTypedClients gives each typed connector its pinned client.
+func (clients *outboundHTTPClients) addTypedClients(lifetime context.Context, typed []componentTypedConnector) error {
+	for _, connector := range typed {
+		client, transport, err := newTypedOutboundHTTPClient(lifetime, connector.kind)
+		if err != nil {
+			return errOutboundHTTPPolicy
+		}
+		if _, exists := clients.clients[connector.id]; exists {
+			transport.CloseIdleConnections()
+			return errOutboundHTTPPolicy
+		}
+		clients.clients[connector.id] = client
+		clients.transports = append(clients.transports, transport)
+	}
+	return nil
+}
+
 // addPasswordBackend gives the password connector, if any, the client that
 // carries its backend.
-func (owned *outboundHTTPClients) addPasswordBackend(password *componentPasswordConnector) error {
+func (clients *outboundHTTPClients) addPasswordBackend(password *componentPasswordConnector) error {
 	if password == nil {
 		return nil
 	}
-	if _, exists := owned.clients[password.id]; exists || password.codes == nil {
+	if _, exists := clients.clients[password.id]; exists || password.codes == nil {
 		return errOutboundHTTPPolicy
 	}
-	owned.clients[password.id] = newPasswordBackendClient(*password)
+	clients.clients[password.id] = newPasswordBackendClient(*password)
 	return nil
 }
 

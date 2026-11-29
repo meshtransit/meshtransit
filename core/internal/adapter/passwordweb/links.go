@@ -27,7 +27,7 @@ type emailLink struct {
 func (handler *Handler) openLink(response http.ResponseWriter, request *http.Request, purpose, again string) (
 	emailLink, bool) {
 	token := request.FormValue("t")
-	digest, valid := tokenDigestOf(token)
+	digest, valid := handler.keyedDigest(password.PurposeEmailLink, token)
 	if valid {
 		email, normalized, found, err := handler.options.Store.ReadEmailToken(request.Context(), digest, purpose,
 			handler.options.Now())

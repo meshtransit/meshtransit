@@ -2,6 +2,8 @@ package password
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -125,21 +127,33 @@ func TestHashVerifyAndRehash(t *testing.T) {
 
 func TestTokens(t *testing.T) {
 	t.Parallel()
-	token, digest, err := NewToken()
-	if err != nil || len(token) != 43 {
+	key := bytes.Repeat([]byte{7}, 32)
+	token, err := NewToken()
+	if err != nil || len(token) != 43 || !ValidToken(token) {
 		t.Fatalf("token %q, %v", token, err)
 	}
-	again, err := TokenDigest(token)
-	if err != nil || again != digest {
-		t.Fatal("digest of the token differs")
+	digest, err := KeyedDigest(key, PurposeEmailLink, token)
+	again, againErr := KeyedDigest(key, PurposeEmailLink, token)
+	if err != nil || againErr != nil || again != digest {
+		t.Fatal("the digest of a token is not stable")
 	}
-	other, _, _ := NewToken()
+	// Another purpose, another key, or a bare hash never matches.
+	login, _ := KeyedDigest(key, PurposeLoginCode, token)
+	otherKey, _ := KeyedDigest(bytes.Repeat([]byte{8}, 32), PurposeEmailLink, token)
+	raw, _ := base64.RawURLEncoding.DecodeString(token)
+	if login == digest || otherKey == digest || sha256.Sum256(raw) == digest {
+		t.Fatal("a digest matches another purpose, key or a bare hash")
+	}
+	if _, err := KeyedDigest(key[:16], PurposeEmailLink, token); err == nil {
+		t.Fatal("a short key was accepted")
+	}
+	other, _ := NewToken()
 	if other == token {
 		t.Fatal("two tokens are equal")
 	}
 	for _, bad := range []string{"", "short", token + "A", strings.Replace(token, token[:1], "+", 1),
 		token[:10] + "\n" + token[10:]} {
-		if _, err := TokenDigest(bad); !errors.Is(err, ErrInvalidToken) {
+		if _, err := KeyedDigest(key, PurposeEmailLink, bad); !errors.Is(err, ErrInvalidToken) || ValidToken(bad) {
 			t.Errorf("%q accepted", bad)
 		}
 	}

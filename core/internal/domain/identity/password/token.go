@@ -1,6 +1,7 @@
 package password
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,35 +13,60 @@ const tokenBytes = 32
 // ErrInvalidToken means a link or code is malformed.
 var ErrInvalidToken = errors.New("invalid token")
 
-// NewToken returns a fresh 256-bit token for a link or a login code, and the
-// digest the database keeps (never the token itself).
-func NewToken() (string, [sha256.Size]byte, error) {
+// Digest purposes: one token never matches a row of another kind.
+const (
+	PurposeEmailLink = "email-link"
+	PurposeLoginCode = "login-code"
+	PurposeBinding   = "binding"
+)
+
+// NewToken returns a fresh 256-bit token for a link, a login code or a
+// browser binding.
+func NewToken() (string, error) {
 	raw := make([]byte, tokenBytes)
 	if _, err := rand.Read(raw); err != nil {
-		return "", [sha256.Size]byte{}, err
+		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	return token, sha256.Sum256(raw), nil
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// TokenDigest checks a token's form and returns its digest.
-func TokenDigest(token string) ([sha256.Size]byte, error) {
+// ValidToken checks a token's form only.
+func ValidToken(token string) bool {
+	_, err := decodeToken(token)
+	return err == nil
+}
+
+// KeyedDigest checks a token's form and returns what the database keeps:
+// HMAC-SHA256 under a key the database never holds. With a bare hash,
+// anyone able to write rows (the runtime credential) could store the digest
+// of a token of their own and spend it; with the key they cannot.
+func KeyedDigest(key []byte, purpose, token string) ([sha256.Size]byte, error) {
+	raw, err := decodeToken(token)
+	if err != nil || len(key) < sha256.Size || purpose == "" {
+		return [sha256.Size]byte{}, ErrInvalidToken
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(purpose))
+	mac.Write([]byte{0})
+	mac.Write(raw)
+	var sum [sha256.Size]byte
+	copy(sum[:], mac.Sum(nil))
+	return sum, nil
+}
+
+func decodeToken(token string) ([]byte, error) {
 	// Exactly the encoded length: the decoder would skip line breaks.
 	if len(token) != base64.RawURLEncoding.EncodedLen(tokenBytes) {
-		return [sha256.Size]byte{}, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil || len(raw) != tokenBytes {
-		return [sha256.Size]byte{}, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
-	return sha256.Sum256(raw), nil
+	return raw, nil
 }
 
 // BindingCookie names the cookie that binds a password sign-in to one
 // browser: the password pages set it (a token-shaped value), and the
 // connector that spends the login code reads it back.
 const BindingCookie = "__Host-mt_pw"
-
-// BindingDigest checks a browser binding's form and returns what a login
-// code stores of it.
-func BindingDigest(binding string) ([sha256.Size]byte, error) { return TokenDigest(binding) }

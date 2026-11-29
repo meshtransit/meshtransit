@@ -51,9 +51,9 @@ func TestLoginIssuesBoundCode(t *testing.T) {
 		t.Fatalf("continue to %q", continueTarget(t, body))
 	}
 	code := store.codes[0]
-	sum, err := password.TokenDigest(location.Query().Get("code"))
-	if err != nil || string(sum[:]) != string(code.Digest) || code.AuthRequest != "req1" ||
-		code.ConnectorID != "password" || string(code.BindingDigest) != string(bindingDigest(t, b.binding())) {
+	codeDigest, bindingDigest, err := LoginCodeDigests(options.Keys.Digest, location.Query().Get("code"), b.binding())
+	if err != nil || string(codeDigest) != string(code.Digest) || code.AuthRequest != "req1" ||
+		code.ConnectorID != "password" || string(code.BindingDigest) != string(bindingDigest) {
 		t.Fatalf("code %+v: %v", code, err)
 	}
 }
@@ -153,15 +153,6 @@ func TestLoginBusy(t *testing.T) {
 	if response.StatusCode != http.StatusServiceUnavailable || response.Header.Get("Retry-After") == "" {
 		t.Fatalf("busy = %d", response.StatusCode)
 	}
-}
-
-func bindingDigest(t *testing.T, binding string) []byte {
-	t.Helper()
-	sum, err := password.BindingDigest(binding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sum[:]
 }
 
 var refreshPattern = regexp.MustCompile(`<meta http-equiv="refresh" content="0;url=([^"]+)">`)

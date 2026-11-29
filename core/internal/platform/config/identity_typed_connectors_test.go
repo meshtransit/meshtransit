@@ -16,8 +16,9 @@ const validTypedConnectors = `{"version": 1, "connectors": [
 
 func TestParseIdentityTypedConnectorsAcceptsGitHubAndMicrosoft(t *testing.T) {
 	t.Parallel()
-	connectors, err := parseIdentityTypedConnectors([]byte(validTypedConnectors), "google-v1")
-	if err != nil {
+	set, err := parseIdentityConnectorsFile([]byte(validTypedConnectors), "google-v1")
+	connectors := set.typed
+	if err != nil || set.password != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if len(connectors) != 2 || connectors[0].Kind != IdentityConnectorGitHub || connectors[0].Tenant != "" ||
@@ -59,7 +60,7 @@ func TestParseIdentityTypedConnectorsRefusesUnsafeShapes(t *testing.T) {
 		"trailing document":                             entry(github) + `{}`,
 	}
 	for name, contents := range cases {
-		if _, err := parseIdentityTypedConnectors([]byte(contents), "google-v1"); err == nil {
+		if _, err := parseIdentityConnectorsFile([]byte(contents), "google-v1"); err == nil {
 			t.Errorf("%s: accepted, want refused", name)
 		}
 	}
@@ -73,7 +74,7 @@ func TestParseIdentityTypedConnectorsRefusesTooMany(t *testing.T) {
  "client_id": "c", "client_secret_file": "/run/s/`+id+`"}`)
 	}
 	contents := `{"version": 1, "connectors": [` + strings.Join(entries, ",") + `]}`
-	if _, err := parseIdentityTypedConnectors([]byte(contents), "google-v1"); err == nil {
+	if _, err := parseIdentityConnectorsFile([]byte(contents), "google-v1"); err == nil {
 		t.Fatal("eight typed connectors accepted, want at most seven")
 	}
 }
@@ -97,17 +98,17 @@ func TestLoadIdentityTypedConnectorsReadsBoundedFile(t *testing.T) {
 			return "", false
 		}
 	}
-	if connectors, err := loadIdentityTypedConnectors(lookup(valid), "google-v1"); err != nil || len(connectors) != 2 {
-		t.Fatalf("valid file: %d connectors, %v", len(connectors), err)
+	if set, err := loadIdentityConnectorsFile(lookup(valid), "google-v1"); err != nil || len(set.typed) != 2 {
+		t.Fatalf("valid file: %d connectors, %v", len(set.typed), err)
 	}
-	if _, err := loadIdentityTypedConnectors(lookup(large), "google-v1"); err == nil {
+	if _, err := loadIdentityConnectorsFile(lookup(large), "google-v1"); err == nil {
 		t.Fatal("oversized file accepted")
 	}
-	if _, err := loadIdentityTypedConnectors(lookup(filepath.Join(directory, "missing.json")), "google-v1"); err == nil {
+	if _, err := loadIdentityConnectorsFile(lookup(filepath.Join(directory, "missing.json")), "google-v1"); err == nil {
 		t.Fatal("missing file accepted")
 	}
 	none := func(string) (string, bool) { return "", false }
-	if connectors, err := loadIdentityTypedConnectors(none, "google-v1"); err != nil || connectors != nil {
-		t.Fatalf("unset: %v, %v", connectors, err)
+	if set, err := loadIdentityConnectorsFile(none, "google-v1"); err != nil || set.typed != nil || set.password != nil {
+		t.Fatalf("unset: %+v, %v", set, err)
 	}
 }

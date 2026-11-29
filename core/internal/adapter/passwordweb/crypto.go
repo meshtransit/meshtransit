@@ -40,6 +40,13 @@ func (keys Keys) valid() bool {
 	return true
 }
 
+// Clear wipes the keys (a composition that fails after reading them).
+func (keys Keys) Clear() {
+	clear(keys.CSRF)
+	clear(keys.Digest)
+	clear(keys.Mail)
+}
+
 // digest is HMAC-SHA256 of purpose and value under key.
 func digest(key []byte, purpose, value string) []byte {
 	mac := hmac.New(sha256.New, key)

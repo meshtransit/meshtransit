@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -76,32 +77,34 @@ func composeIdentityBroker(
 	if ctx == nil || ctx.Err() != nil || resources == nil || logger == nil {
 		return identityBrokerComposition{}, errInvalidIdentityBrokerComposition
 	}
-	resource, err := dexbroker.OpenPostgreSQLResource(
-		ctx,
-		identityPostgreSQLResourceOptions(identity.PostgreSQL),
-		logger,
-	)
+	dexDatabase, passwordConnections, err := identityConnectionBudget(identity)
 	if err != nil {
-		reason := errStartupIdentityDatabase
-		if errors.Is(err, dexbroker.ErrInvalidPostgreSQLResource) {
-			reason = errStartupIdentityDatabaseSettings
-		}
-		return identityBrokerComposition{}, withCause(errInvalidIdentityBrokerComposition, reason, err)
+		return identityBrokerComposition{}, err
 	}
-	if err := resources.Add("identity-postgresql", resource.Shutdown); err != nil {
-		return identityBrokerComposition{}, errors.Join(
-			errInvalidIdentityBrokerComposition,
-			err,
-			resource.Shutdown(ctx),
-		)
+	resource, err := openIdentityResource(ctx, dexDatabase, resources, logger)
+	if err != nil {
+		return identityBrokerComposition{}, err
 	}
-	service, err := dexbroker.NewService(identityServiceOptions(identity), resource, logger)
+	passwordSignIn, err := composePasswordSignIn(ctx, identity, passwordConnections, resources, logger)
 	if err != nil {
 		return identityBrokerComposition{}, errors.Join(errInvalidIdentityBrokerComposition, err)
 	}
-	listener, err := composeIdentityListener(identity, service, logger)
+	options := identityServiceOptions(identity)
+	options.PasswordCodes = passwordSignIn.codes
+	service, err := dexbroker.NewService(options, resource, logger)
 	if err != nil {
 		return identityBrokerComposition{}, errors.Join(errInvalidIdentityBrokerComposition, err)
+	}
+	listener, err := composeIdentityListener(identity, service, passwordSignIn.pages, logger)
+	if err != nil {
+		return identityBrokerComposition{}, errors.Join(errInvalidIdentityBrokerComposition, err)
+	}
+	services := []app.OwnedService{
+		{Name: "identity-broker", Service: service},
+		{Name: "identity-listener", Service: listener},
+	}
+	if passwordSignIn.mail != nil {
+		services = append(services, app.OwnedService{Name: "identity-password-mail", Service: passwordSignIn.mail})
 	}
 	return identityBrokerComposition{
 		checkers: []app.DependencyChecker{
@@ -109,17 +112,50 @@ func composeIdentityBroker(
 			&identityConfigurationChecker{service: service},
 			&identitySignerChecker{service: service},
 		},
-		services: []app.OwnedService{
-			{Name: "identity-broker", Service: service},
-			{Name: "identity-listener", Service: listener},
-		},
-		metrics: []prometheus.Collector{listener.MetricsCollector()},
+		services: services,
+		metrics:  []prometheus.Collector{listener.MetricsCollector()},
 	}, nil
+}
+
+// openIdentityResource opens Dex's storage on the identity database.
+func openIdentityResource(ctx context.Context, postgres config.IdentityPostgreSQLConfig, resources *resourceOwner,
+	logger *slog.Logger) (*dexbroker.PostgreSQLResource, error) {
+	resource, err := dexbroker.OpenPostgreSQLResource(ctx, identityPostgreSQLResourceOptions(postgres), logger)
+	if err != nil {
+		reason := errStartupIdentityDatabase
+		if errors.Is(err, dexbroker.ErrInvalidPostgreSQLResource) {
+			reason = errStartupIdentityDatabaseSettings
+		}
+		return nil, withCause(errInvalidIdentityBrokerComposition, reason, err)
+	}
+	if err := resources.Add("identity-postgresql", resource.Shutdown); err != nil {
+		return nil, errors.Join(errInvalidIdentityBrokerComposition, err, resource.Shutdown(ctx))
+	}
+	return resource, nil
+}
+
+// identityConnectionBudget splits the configured identity database
+// connections: with password sign-in, a quarter of them (one to four) go
+// to its store and the rest to Dex, so the total stays the operator's.
+func identityConnectionBudget(identity config.IdentityConfig) (config.IdentityPostgreSQLConfig, int32, error) {
+	postgres := identity.PostgreSQL
+	if identity.PasswordConnector == nil {
+		return postgres, 0, nil
+	}
+	password := min(max(postgres.MaxOpenConnections/4, 1), maximumPasswordConnections)
+	if postgres.MaxOpenConnections-password < 1 {
+		return config.IdentityPostgreSQLConfig{}, 0, withCause(errInvalidIdentityBrokerComposition,
+			errStartupIdentityDatabaseSettings)
+	}
+	postgres.MaxOpenConnections -= password
+	postgres.MaxIdleConnections = min(postgres.MaxIdleConnections, postgres.MaxOpenConnections)
+	return postgres, int32(password), nil
 }
 
 func composeIdentityListener(
 	identity config.IdentityConfig,
 	service *dexbroker.Service,
+	passwordPages http.Handler,
 	logger *slog.Logger,
 ) (*httpapi.IdentityServer, error) {
 	certificatePEM, err := identity.Listener.TLSCertificateFile.Read()
@@ -132,17 +168,10 @@ func composeIdentityListener(
 		return nil, withCause(errInvalidIdentityBrokerComposition, errStartupFilesUnreadable)
 	}
 	defer clear(privateKeyPEM)
-	connectorIDs := make([]string, 0, len(identity.OIDCConnectors))
-	for _, connector := range identity.OIDCConnectors {
-		connectorIDs = append(connectorIDs, connector.ID)
-	}
-	for _, connector := range identity.TypedConnectors {
-		connectorIDs = append(connectorIDs, connector.ID)
-	}
 	listener, err := httpapi.NewIdentityServer(httpapi.IdentityServerOptions{
 		Address: identity.Listener.Address, Issuer: identity.Issuer,
 		CertificatePEM: certificatePEM, PrivateKeyPEM: privateKeyPEM,
-		Handler: service, ConnectorIDs: connectorIDs, ConnectorDirectory: identityConnectorDirectory(identity),
+		Handler: service, ConnectorIDs: identityConnectorIDs(identity), ConnectorDirectory: identityConnectorDirectory(identity),
 		RequestTimeout:        identity.Listener.RequestTimeout,
 		MaxConnections:        identity.Listener.MaxConnections,
 		MaxConcurrentRequests: identity.Listener.MaxConcurrentRequests,
@@ -159,12 +188,28 @@ func composeIdentityListener(
 			}
 			return certificatePEM, privateKeyPEM, nil
 		},
-		Logger: logger,
+		Logger:        logger,
+		PasswordPages: passwordPages,
 	})
 	if err != nil {
 		return nil, withCause(errInvalidIdentityBrokerComposition, err)
 	}
 	return listener, nil
+}
+
+// identityConnectorIDs lists every connector the listener routes.
+func identityConnectorIDs(identity config.IdentityConfig) []string {
+	ids := make([]string, 0, len(identity.OIDCConnectors)+len(identity.TypedConnectors)+1)
+	for _, connector := range identity.OIDCConnectors {
+		ids = append(ids, connector.ID)
+	}
+	for _, connector := range identity.TypedConnectors {
+		ids = append(ids, connector.ID)
+	}
+	if identity.PasswordConnector != nil {
+		ids = append(ids, identity.PasswordConnector.ID)
+	}
+	return ids
 }
 
 func identityPostgreSQLResourceOptions(
@@ -209,13 +254,7 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 			PrivateNetworks:  slices.Clone(behaviour.PrivateNetworks),
 		})
 	}
-	typed := make([]dexbroker.TypedConnectorOptions, 0, len(identity.TypedConnectors))
-	for _, connector := range identity.TypedConnectors {
-		typed = append(typed, dexbroker.TypedConnectorOptions{
-			ID: connector.ID, DisplayName: connector.DisplayName, Kind: dexbroker.TypedConnectorKind(connector.Kind),
-			Generation: connector.Generation, ClientID: connector.ClientID, ClientSecretFile: connector.ClientSecretFile,
-		})
-	}
+	typed := typedServiceOptions(identity.TypedConnectors)
 	clients := make([]dexbroker.ClientOptions, 0, len(identity.Clients))
 	for _, client := range identity.Clients {
 		clients = append(clients, dexbroker.ClientOptions{
@@ -223,10 +262,12 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 			SecretFile: client.SecretFile, RedirectURI: client.RedirectURI,
 		})
 	}
+	password := passwordServiceOptions(identity.PasswordConnector)
 	return dexbroker.ServiceOptions{
 		Issuer:                    identity.Issuer,
 		OIDCConnectors:            connectors,
 		TypedConnectors:           typed,
+		PasswordConnector:         password,
 		Clients:                   clients,
 		ExpectedFingerprint:       dexbroker.ConfigurationFingerprint(identity.ExpectedFingerprint),
 		IDTokenLifetime:           identity.IDTokenLifetime,
@@ -234,6 +275,17 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 		SigningKeyRotation:        identity.SigningKeyRotation,
 		GarbageCollectionInterval: identity.GarbageCollectionInterval,
 	}
+}
+
+func typedServiceOptions(connectors []config.IdentityTypedConnectorConfig) []dexbroker.TypedConnectorOptions {
+	typed := make([]dexbroker.TypedConnectorOptions, 0, len(connectors))
+	for _, connector := range connectors {
+		typed = append(typed, dexbroker.TypedConnectorOptions{
+			ID: connector.ID, DisplayName: connector.DisplayName, Kind: dexbroker.TypedConnectorKind(connector.Kind),
+			Generation: connector.Generation, ClientID: connector.ClientID, ClientSecretFile: connector.ClientSecretFile,
+		})
+	}
+	return typed
 }
 
 var _ app.Service = (*httpapi.IdentityServer)(nil)
@@ -252,6 +304,13 @@ func identityConnectorDirectory(identity config.IdentityConfig) []byte {
 	}
 	for _, connector := range identity.TypedConnectors {
 		value, err := signin.NewTyped(connector.ID, signin.Kind(connector.Kind), connector.DisplayName)
+		if err != nil {
+			return nil
+		}
+		connectors = append(connectors, value)
+	}
+	if connector := identity.PasswordConnector; connector != nil {
+		value, err := signin.NewTyped(connector.ID, signin.Password, connector.DisplayName)
 		if err != nil {
 			return nil
 		}

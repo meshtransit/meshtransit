@@ -39,9 +39,13 @@ func (handler *Handler) forgot(response http.ResponseWriter, request *http.Reque
 
 func (handler *Handler) requestReset(request *http.Request, email password.Email) error {
 	now := handler.options.Now()
-	token, sum, err := password.NewToken()
+	token, err := password.NewToken()
 	if err != nil {
 		return err
+	}
+	sum, ok := handler.keyedDigest(password.PurposeEmailLink, token)
+	if !ok {
+		return password.ErrInvalidToken
 	}
 	recipient := handler.recipientDigest(email.Normalized)
 	sealed, err := sealMail(handler.options.Keys.Mail, recipient, mailPayload{Token: token, Recipient: email.Address})
@@ -49,7 +53,7 @@ func (handler *Handler) requestReset(request *http.Request, email password.Email
 		return err
 	}
 	return handler.options.Store.RequestReset(request.Context(), meshpass.ResetRequest{
-		Normalized: email.Normalized, TokenDigest: sum[:], ExpiresAt: now.Add(resetLinkLife), Now: now,
+		Normalized: email.Normalized, TokenDigest: sum, ExpiresAt: now.Add(resetLinkLife), Now: now,
 		RecipientDigest: recipient, PayloadEnc: sealed, Caps: handler.mailCaps(email.Normalized, now),
 	})
 }
@@ -111,6 +115,6 @@ func (handler *Handler) completeReset(response http.ResponseWriter, request *htt
 			handler.logFailure("reset", "clear-limit", err)
 		}
 		handler.render(response, http.StatusOK, pageMessage("Your password is set",
-			"You were signed out everywhere. Go back to MeshTransit and sign in with your new password."))
+			"Go back to MeshTransit and sign in with your new password."))
 	}
 }

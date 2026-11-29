@@ -82,7 +82,11 @@ type IdentityConfig struct {
 	OIDCConnectors []IdentityOIDCConnectorConfig
 	// TypedConnectors are the GitHub and Microsoft connectors of the
 	// connectors file, if any (schema 337: each is its own provider).
-	TypedConnectors           []IdentityTypedConnectorConfig
+	TypedConnectors []IdentityTypedConnectorConfig
+	// PasswordConnector is the email-and-password connector, if any.
+	PasswordConnector *IdentityPasswordConnectorConfig
+	// Mail sends the password sign-in links; set with PasswordConnector.
+	Mail                      *MailConfig
 	Clients                   []IdentityClientConfig
 	ExpectedFingerprint       IdentityConfigurationFingerprint
 	IDTokenLifetime           time.Duration
@@ -315,9 +319,13 @@ func loadIdentityConfig(
 	if err != nil {
 		return IdentityConfig{}, settingError(envIdentityGarbageCollection)
 	}
-	typedConnectors, err := loadIdentityTypedConnectors(lookup, connectorID)
+	connectorsFile, err := loadIdentityConnectorsFile(lookup, connectorID)
 	if err != nil {
 		return IdentityConfig{}, err
+	}
+	// Password sign-in takes part of the connections for its own store.
+	if connectorsFile.password != nil && maxOpen < 2 {
+		return IdentityConfig{}, settingError(envIdentityPostgreSQLMaxOpenConnections)
 	}
 
 	result := IdentityConfig{
@@ -340,7 +348,8 @@ func loadIdentityConfig(
 			ID: coreClientID, DisplayName: coreClientDisplayName, Generation: coreClientGeneration,
 			SecretFile: SecretFile{path: coreClientSecretFile}, RedirectURI: coreClientRedirectURI,
 		}},
-		TypedConnectors:     typedConnectors,
+		TypedConnectors:     connectorsFile.typed,
+		PasswordConnector:   connectorsFile.password,
 		ExpectedFingerprint: expectedFingerprint,
 		IDTokenLifetime:     idTokenLifetime, AuthRequestLifetime: authRequestLifetime,
 		SigningKeyRotation: signingKeyRotation, GarbageCollectionInterval: garbageCollection,
@@ -443,6 +452,7 @@ func identitySecretPaths(identity IdentityConfig) []secretPath {
 	for _, connector := range identity.TypedConnectors {
 		paths = append(paths, secretPath{setting: envIdentityConnectorsFile, path: connector.ClientSecretFile.path})
 	}
+	paths = append(paths, identity.PasswordConnector.secretPaths()...)
 	for _, client := range identity.Clients {
 		paths = append(paths, secretPath{
 			setting: envIdentityCoreClientSecretFile,

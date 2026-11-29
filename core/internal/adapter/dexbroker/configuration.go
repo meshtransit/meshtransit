@@ -224,7 +224,12 @@ func resolveConfiguration(
 		return componentConfiguration{}, [sha256.Size]byte{}, errInvalidConfiguration
 	}
 	configuration.typed = typed
-	configuration.password = resolvePasswordConnector(options.PasswordConnector, options.Issuer)
+	password, ok := resolvePasswordConnector(options.PasswordConnector, options.Issuer)
+	if !ok {
+		clearComponentConfiguration(&configuration)
+		return componentConfiguration{}, [sha256.Size]byte{}, errInvalidConfiguration
+	}
+	configuration.password = password
 	for _, client := range options.Clients {
 		secret, err := client.SecretFile.Read()
 		if err != nil || len(secret) < minimumClientSecretBytes {
@@ -577,6 +582,9 @@ func clearComponentConfiguration(configuration *componentConfiguration) {
 		configuration.typed[index].clientSecret = ""
 	}
 	configuration.typed = nil
+	if configuration.password != nil {
+		clear(configuration.password.settings)
+	}
 	configuration.password = nil
 	configuration.connectors = nil
 	configuration.clients = nil

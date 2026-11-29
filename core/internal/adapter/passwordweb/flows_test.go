@@ -1,6 +1,8 @@
 package passwordweb
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -38,7 +40,7 @@ func TestRegisterQueuesSealedLink(t *testing.T) {
 		t.Fatalf("request = %+v", request)
 	}
 	token, address, err := OpenMail(options.Keys.Mail, recipient, request.PayloadEnc)
-	sum, digestErr := password.TokenDigest(token)
+	sum, digestErr := password.KeyedDigest(options.Keys.Digest, password.PurposeEmailLink, token)
 	if err != nil || digestErr != nil || address != request.Email || string(sum[:]) != string(request.TokenDigest) {
 		t.Fatalf("payload: %q %v %v", address, err, digestErr)
 	}
@@ -172,7 +174,7 @@ func TestResetSetsPassword(t *testing.T) {
 	}
 	response, body := b.post("/dex/password/reset", url.Values{"proof": {proof}, "t": {token},
 		"password": {goodPassword}})
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "signed out everywhere") ||
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "sign in with your new password") ||
 		len(store.resetHashes) != 1 {
 		t.Fatalf("reset = %d", response.StatusCode)
 	}
@@ -231,5 +233,24 @@ func TestBindingCookieRenewedOnEveryPage(t *testing.T) {
 	}
 	if !renewed {
 		t.Fatal("the binding cookie was not renewed")
+	}
+}
+
+// A link row written around the pages (a bare hash of a token, as anyone
+// holding only the database credential could write) never opens.
+func TestLinkWithABareDigestDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	b := newBrowser(t, mustHandler(t, testOptions(t, store)))
+	token, err := password.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(token)
+	bare := sha256.Sum256(raw)
+	store.links[string(bare[:])] = fakeLink{purpose: meshpass.PurposeReset, email: "ann@x.test",
+		normalized: "ann@x.test"}
+	if status, _ := b.get("/dex/password/reset?t=" + token); status != http.StatusGone {
+		t.Fatalf("a bare-digest link opened: %d", status)
 	}
 }
