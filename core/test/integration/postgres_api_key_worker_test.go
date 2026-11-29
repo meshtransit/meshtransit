@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	postgresadapter "meshtransit.net/core/internal/adapter/postgres"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
 	"meshtransit.net/core/internal/domain/publicid"
 )
@@ -71,6 +72,15 @@ FROM mesh.account_session AS session, mesh.workspace AS workspace
 WHERE session.public_id = $1::UUID AND membership.principal_id = session.principal_id
   AND workspace.public_id = $2::UUID AND membership.workspace_id = workspace.id AND membership.state = 'active'`,
 		f.manager, f.workspace)
+	// The pass above found no lapsed key, so the next looks again only after
+	// five minutes (schema 335); the resolver refuses the key meanwhile.
+	ended = sweepAllTx(ctx, t, tx, installation, "prepare_api_key_sweep_step_v1", "finalize_api_key_sweep_step_v1")
+	if ended[paused] != "" {
+		t.Fatalf("a lapse pass ran within five minutes of an empty one: %v", ended)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mesh_ops.api_key_sweep_scan`); err != nil {
+		t.Fatal(err)
+	}
 	ended = sweepAllTx(ctx, t, tx, installation, "prepare_api_key_sweep_step_v1", "finalize_api_key_sweep_step_v1")
 	if ended[paused] != "api_key.ended" {
 		t.Fatalf("sweep after the membership ran out ended %v", ended)
@@ -243,5 +253,28 @@ FROM mesh_audit.authority_mutation AS mutation WHERE mutation.change_public_id =
 	}
 	if mutations == 0 || missing != 0 {
 		t.Fatalf("step %s: %d authority mutations, %d without evidence", change, mutations, missing)
+	}
+}
+
+// assertAPIKeySweepRecordsEmptyPass runs the sweep through its store on the
+// worker pool, in its own committed transaction: an empty lapse pass is
+// kept, so the next full pass waits five minutes (schema 335).
+func assertAPIKeySweepRecordsEmptyPass(ctx context.Context, t *testing.T, admin *pgx.Conn,
+	workerPool *postgresadapter.Pool) {
+	t.Helper()
+	if _, err := admin.Exec(ctx, `DELETE FROM mesh_ops.api_key_sweep_scan`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := postgresadapter.NewAPIKeySweepWorkerStore(workerPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Step(ctx, integrationDeploymentID(ctx, t, admin), 1); err != nil {
+		t.Fatalf("sweep step: %v", err)
+	}
+	var next *time.Time
+	if err := admin.QueryRow(ctx, `SELECT max(next_lapse_scan_at) FROM mesh_ops.api_key_sweep_scan`).
+		Scan(&next); err != nil || next == nil || time.Until(*next) < 4*time.Minute {
+		t.Fatalf("an empty lapse pass was not kept: %v, %v", next, err)
 	}
 }

@@ -767,6 +767,8 @@ func Catalog() []Migration {
 			auditSealV3SQL),
 		newMigration(333, "A Deployment entitlement may carry the api_keys capability", entitlementAPIKeysSQL),
 		newMigration(334, "The API resolves the 12-digit Workspace and Network IDs", tenantDisplayCodeLookupSQL),
+		newMigration(335, "The API key sweep checks for lapsed keys every five minutes once none were found",
+			apiKeySweepLapseIntervalSQL),
 	}
 }
 
@@ -1548,3 +1550,6 @@ var entitlementAPIKeysSQL string
 
 //go:embed 000334_tenant_display_code_lookup.up.sql
 var tenantDisplayCodeLookupSQL string
+
+//go:embed 000335_api_key_sweep_lapse_interval.up.sql
+var apiKeySweepLapseIntervalSQL string

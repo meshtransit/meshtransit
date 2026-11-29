@@ -5,6 +5,10 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (schema 335, TD-CORE-170): the API key sweep checks every live key for
+  a lapse only every five minutes once a full pass found none; expired keys
+  are still ended at every poll. The worker now commits a step that changed
+  nothing, so that record is kept.
 - core (TD-OPS-40): the background workers that keep stored state right
   run by default on a worker (or `all`) role that knows its installation ID
   (`MESHTRANSIT_DEPLOYMENT_PUBLIC_ID` or the worker's own ID): Network

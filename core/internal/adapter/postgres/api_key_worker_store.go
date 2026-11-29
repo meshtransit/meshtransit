@@ -256,8 +256,9 @@ func (store *APIKeyWorkerStore) step(ctx context.Context, transaction outboxTran
 		return apiKeyWorkerOutcome{}, err
 	}
 	if !proof.Changed {
-		// A failed step's back-off is kept; nothing else changed.
-		return apiKeyWorkerOutcome{result: deletion.Step{Failed: proof.Failed}, commit: proof.Failed > 0}, nil
+		// Kept even when nothing changed: a failed step's back-off, and the
+		// sweep's record of an empty lapse pass (schema 335).
+		return apiKeyWorkerOutcome{result: deletion.Step{Failed: proof.Failed}, commit: true}, nil
 	}
 	event, err := hashAPIKeyWorkerStep(proof, store.spec, change, eventID, outboxID)
 	if err != nil {
