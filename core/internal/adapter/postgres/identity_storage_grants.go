@@ -60,3 +60,35 @@ func GrantIdentityRuntime(ctx context.Context, options MigrationOptions, runtime
 		return nil
 	})
 }
+
+// WithIdentityMigrationConnection runs work on one direct connection as the
+// identity database's migration role (meshcore identity migrate).
+func WithIdentityMigrationConnection(ctx context.Context, options MigrationOptions, application string,
+	work func(*pgx.Conn) error) (resultErr error) {
+	if ctx == nil || work == nil {
+		return ErrInvalidMigrationOptions
+	}
+	password, err := options.PasswordFile.Read()
+	if err != nil {
+		return errors.Join(ErrIdentityStorageGrants, err)
+	}
+	caPEM, err := options.CAFile.Read()
+	if err != nil {
+		return errors.Join(ErrIdentityStorageGrants, err)
+	}
+	connectionConfig, err := buildMigrationConnectionConfig(options, password, caPEM)
+	if err != nil {
+		return err
+	}
+	connectionConfig.RuntimeParams["application_name"] = application
+	connection, err := connectDirect(ctx, connectionConfig)
+	if err != nil {
+		return errors.Join(ErrIdentityStorageGrants, err)
+	}
+	defer func() {
+		closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), options.ConnectTimeout)
+		defer cancel()
+		resultErr = errors.Join(resultErr, connection.Close(closeContext))
+	}()
+	return work(connection)
+}

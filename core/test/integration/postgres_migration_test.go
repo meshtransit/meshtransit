@@ -590,4 +590,5 @@ func TestPostgreSQLMigrations(t *testing.T) {
 	// Last, so every evidence writer exercised above is covered.
 	assertAuditSealV2(ctx, t, adminConnection)
 	assertAuditStreamLoad(ctx, t, adminConnection, adminConfig)
+	assertMeshpassStorage(ctx, t, adminConnection, adminConfig)
 }
