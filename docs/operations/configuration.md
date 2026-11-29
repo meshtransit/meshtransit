@@ -512,18 +512,18 @@ For `control` and `all`.
 | `MESHTRANSIT_DEVICE_ALIASES_ENABLED` | `false` | bool | Offer Device alias peers ([sharing](../concepts/sharing.md#turning-it-on)) |
 | `MESHTRANSIT_SUBNET_ROUTES_ENABLED` | `false` | bool | Accept Access Rules to Sites ([policy](../concepts/policy.md#rules-to-sites)). Set it the same on every role, only once every replica runs a Core that knows Site rules, and do not turn it off while the active policy holds them |
 | `MESHTRANSIT_SERVER_TIMING` | `false` | bool | Add a `Server-Timing` header to Console management answers after a valid Session, to measure where a page's time goes: `db` (statements and the wait for a pooled connection, summed over concurrent queries), `redis` (the rate-limit script), `app` (the whole answer); the Console edge adds `upstream` (Core as the edge sees it). Durations only, no statement or key. For measuring, not for production use |
-| `MESHTRANSIT_NETWORK_SUMMARY_WORKER_ENABLED` | `false` | bool | Worker role only. Keep one summary row per Network current (schema 277), for Console pages that list Networks. Every change marks the Network; the worker counts it again in one read-only snapshot. Run it on every worker replica: replicas claim different Networks |
+| `MESHTRANSIT_NETWORK_SUMMARY_WORKER_ENABLED` | on for a worker (or `all`) that knows its installation ID, else `false` | bool | Worker role only. Keep one summary row per Network current (schema 277), for Console pages that list Networks. Every change marks the Network; the worker counts it again in one read-only snapshot. Run it on every worker replica: replicas claim different Networks |
 | `MESHTRANSIT_NETWORK_SUMMARY_WORKER_DEPLOYMENT_PUBLIC_ID` | — | UUID | Required when the summary worker is on: this installation's public ID |
 | `MESHTRANSIT_NETWORK_SUMMARY_WORKER_BATCH_SIZE` | `8` | 1–64 | Networks claimed per pass |
 | `MESHTRANSIT_NETWORK_SUMMARY_WORKER_POLL_INTERVAL` | `5s` | 500ms–1m | Longest wait between passes while nothing is due |
 | `MESHTRANSIT_NETWORK_SUMMARY_WORKER_OPERATION_TIMEOUT` | `10s` | 100ms–30s | Time one count or store may take |
 | `MESHTRANSIT_NETWORK_SUMMARY_WORKER_LEASE` | `2m` | 5s–5m, whole seconds | How long a claim holds; at least batch × operation timeout + 10s, so another replica never counts the same Network twice |
-| `MESHTRANSIT_NETWORK_DELETION_WORKER_ENABLED` | `false` | bool | Worker role only. Finish Network deletions (schema 280): revoke the deleted Network's Devices in batches, then end its memberships and roles and hold its prefixes for 24 hours. Without it a deleted Network stays "deleting" and keeps its ranges. Safe on every worker replica: each takes a different deletion |
+| `MESHTRANSIT_NETWORK_DELETION_WORKER_ENABLED` | on for a worker (or `all`) that knows its installation ID, else `false` | bool | Worker role only. Finish Network deletions (schema 280): revoke the deleted Network's Devices in batches, then end its memberships and roles and hold its prefixes for 24 hours. Without it a deleted Network stays "deleting" and keeps its ranges. Safe on every worker replica: each takes a different deletion |
 | `MESHTRANSIT_NETWORK_DELETION_WORKER_DEPLOYMENT_PUBLIC_ID` | — | UUID | Required when the deletion worker is on: this installation's public ID |
 | `MESHTRANSIT_NETWORK_DELETION_WORKER_BATCH_SIZE` | `500` | 1–2000 | Devices revoked per transaction |
 | `MESHTRANSIT_NETWORK_DELETION_WORKER_POLL_INTERVAL` | `10s` | 1s–5m | Wait between checks when no deletion is running |
 | `MESHTRANSIT_NETWORK_DELETION_WORKER_OPERATION_TIMEOUT` | `30s` | 1s–1m | Bound of one step |
-| `MESHTRANSIT_SIGNED_OUT_DEVICE_WORKER_ENABLED` | `false` | bool | Worker role only. Remove Devices whose owner signed out 30 days ago and did not sign in again (schema 284): revoked as an administrator would, addresses into quarantine, `device.revoked` with reason `signed_out_expired`. Without it such Devices keep their addresses and names. Safe on every worker replica |
+| `MESHTRANSIT_SIGNED_OUT_DEVICE_WORKER_ENABLED` | on for a worker (or `all`) that knows its installation ID, else `false` | bool | Worker role only. Remove Devices whose owner signed out 30 days ago and did not sign in again (schema 284): revoked as an administrator would, addresses into quarantine, `device.revoked` with reason `signed_out_expired`. Without it such Devices keep their addresses and names. Safe on every worker replica |
 | `MESHTRANSIT_SIGNED_OUT_DEVICE_WORKER_DEPLOYMENT_PUBLIC_ID` | — | UUID | Required when the worker is on: this installation's public ID |
 | `MESHTRANSIT_SIGNED_OUT_DEVICE_WORKER_POLL_INTERVAL` | `1m` | 1s–1h | Wait between checks when no Device is due |
 | `MESHTRANSIT_SIGNED_OUT_DEVICE_WORKER_OPERATION_TIMEOUT` | `30s` | 1s–1m | Bound of one step |
@@ -591,9 +591,12 @@ For `worker` and `all`. The revision dispatcher always runs:
 | `MESHTRANSIT_NETWORK_REVISION_RETRY_DELAY` | `5s` | 100ms–24h |
 | `MESHTRANSIT_NETWORK_REVISION_OPERATION_TIMEOUT` | `500ms` | 100ms–30s |
 
-The other jobs are off by default. Each is turned on with its `…_ENABLED`
-variable and needs the deployment ID; while it is off, its other variables
-must be absent.
+The access ledger, enforcement ledger, Trust Contract expiry and Device alias
+jobs run by default on a worker (or `all`) role that knows its installation ID
+(`MESHTRANSIT_DEPLOYMENT_PUBLIC_ID` or the job's own ID); set the job's
+`…_ENABLED` to `false` to switch it off (TD-OPS-40). The other jobs below are
+off by default and turned on with their `…_ENABLED`. A switched-off job's other
+variables must be absent.
 
 | Job | Variables (defaults) |
 |---|---|

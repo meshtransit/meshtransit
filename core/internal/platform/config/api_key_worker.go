@@ -2,7 +2,6 @@ package config
 
 import (
 	"log/slog"
-	"strconv"
 	"time"
 
 	"meshtransit.net/core/internal/domain/deployment"
@@ -39,20 +38,8 @@ func (APIKeyWorkerConfig) GoString() string {
 // LogValue redacts structured formatting.
 func (APIKeyWorkerConfig) LogValue() slog.Value { return slog.StringValue(redactedValue) }
 
-// apiKeyWorkerEnabled is the setting, or by default on for a worker that
-// knows its installation: a key revoked on purpose must lose its Devices,
-// and a lapsed key must stay ended, without an operator remembering a flag.
-func apiKeyWorkerEnabled(lookup LookupFunc, role app.Role) string {
-	if value, present := lookup(envAPIKeyWorkerEnabled); present {
-		return value
-	}
-	_, ownID := lookup(envAPIKeyWorkerDeployment)
-	_, baseID := lookup(envDeploymentPublicID)
-	return strconv.FormatBool((role == app.RoleAll || role == app.RoleWorker) && (ownID || baseID))
-}
-
 func loadAPIKeyWorkerConfig(lookup LookupFunc, role app.Role) (*APIKeyWorkerConfig, error) {
-	enabled := apiKeyWorkerEnabled(lookup, role)
+	enabled := workerEnabled(lookup, role, envAPIKeyWorkerEnabled, envAPIKeyWorkerDeployment)
 	lookup, err := withDeploymentID(lookup, envAPIKeyWorkerDeployment, func() bool { return enabled == "true" })
 	if err != nil {
 		return nil, err

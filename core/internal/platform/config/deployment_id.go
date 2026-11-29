@@ -1,12 +1,18 @@
 package config
 
-import "meshtransit.net/core/internal/domain/deployment"
+import (
+	"strconv"
+
+	"meshtransit.net/core/internal/domain/deployment"
+	"meshtransit.net/core/internal/platform/app"
+)
 
 // envDeploymentPublicID is the installation's Deployment ID for every
 // setting that names it (V1-11 S2e): a role's feature that needs the ID and
 // does not set its own takes this one. A feature's own setting must equal
 // it. Features stay off unless configured: the ID alone turns none on (the
-// relay's ticket ID, which turns tickets on, is never defaulted).
+// relay's ticket ID, which turns tickets on, is never defaulted), except the
+// background workers that keep stored state right (workerEnabled).
 const envDeploymentPublicID = "MESHTRANSIT_DEPLOYMENT_PUBLIC_ID"
 
 // loadInstallationID parses MESHTRANSIT_DEPLOYMENT_PUBLIC_ID; nil when unset.
@@ -81,4 +87,18 @@ func anySettingPresent(lookup LookupFunc, keys ...string) func() bool {
 		}
 		return false
 	}
+}
+
+// workerEnabled is a background worker's ENABLED setting, or by default on
+// for a worker (or all) role that knows its installation (TD-OPS-40): these
+// workers keep stored state right (Networks deleted, signed-out Devices
+// removed, ledgers and summaries kept, API keys ended), so they must run
+// without an operator remembering a flag. "false" switches one off.
+func workerEnabled(lookup LookupFunc, role app.Role, enabledKey, idKey string) string {
+	if value, present := lookup(enabledKey); present {
+		return value
+	}
+	_, ownID := lookup(idKey)
+	_, baseID := lookup(envDeploymentPublicID)
+	return strconv.FormatBool((role == app.RoleAll || role == app.RoleWorker) && (ownID || baseID))
 }

@@ -26,8 +26,12 @@ func TestDeploymentIDDefault(t *testing.T) {
 	}{
 		{name: "enabled worker takes the install ID", wantID: testDeploymentID, values: map[string]string{
 			envDeploymentPublicID: testDeploymentID, envContractExpiryWorkerEnabled: "true"}},
-		{name: "disabled worker stays off", wantNil: true, values: map[string]string{
+		// TD-OPS-40: a worker that knows its installation runs by default.
+		{name: "worker runs by default with the install ID", wantID: testDeploymentID, values: map[string]string{
 			envDeploymentPublicID: testDeploymentID}},
+		{name: "switched-off worker stays off", wantNil: true, values: map[string]string{
+			envDeploymentPublicID: testDeploymentID, envContractExpiryWorkerEnabled: "false"}},
+		{name: "no install ID, no worker", wantNil: true, values: map[string]string{}},
 		{name: "own ID equal to the install ID", wantID: testDeploymentID, values: map[string]string{
 			envDeploymentPublicID: testDeploymentID, envContractExpiryWorkerEnabled: "true",
 			envContractExpiryWorkerDeployment: testDeploymentID}},
@@ -38,8 +42,9 @@ func TestDeploymentIDDefault(t *testing.T) {
 			envDeploymentPublicID: "not-an-id", envContractExpiryWorkerEnabled: "true"}},
 		{name: "own ID alone still works", wantID: otherDeploymentID, values: map[string]string{
 			envContractExpiryWorkerEnabled: "true", envContractExpiryWorkerDeployment: otherDeploymentID}},
-		{name: "disabled worker with its own ID", wantErr: envContractExpiryWorkerDeployment, values: map[string]string{
-			envDeploymentPublicID: testDeploymentID, envContractExpiryWorkerDeployment: testDeploymentID}},
+		{name: "switched-off worker with its own ID", wantErr: envContractExpiryWorkerDeployment, values: map[string]string{
+			envDeploymentPublicID: testDeploymentID, envContractExpiryWorkerEnabled: "false",
+			envContractExpiryWorkerDeployment: testDeploymentID}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -122,5 +127,63 @@ func TestFlowLogClientDefault(t *testing.T) {
 	if _, ok := withFlowLogClientDefault(mapLookup(map[string]string{envDeploymentPublicID: testDeploymentID}))(
 		envFlowLogInternalClientID); ok {
 		t.Fatal("the receiver was turned on by the installation ID alone")
+	}
+}
+
+// TD-OPS-40: the api and control roles never start background workers,
+// whatever ID they know; a worker's own ID alone turns it on; the Device
+// alias worker gives way to an enabled private endpoint worker.
+func TestBackgroundWorkersDefaults(t *testing.T) {
+	t.Parallel()
+	base := map[string]string{envDeploymentPublicID: testDeploymentID}
+	loaders := map[string]func(LookupFunc, app.Role) (bool, error){
+		"access ledger": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadAccessLedgerWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"contract expiry": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadContractExpiryWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"device alias": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadDeviceAliasWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"enforcement ledger": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadEnforcementLedgerWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"network summary": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadNetworkSummaryWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"network deletion": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadNetworkDeletionWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"signed-out device": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadSignedOutDeviceWorkerConfig(l, r)
+			return c != nil, err
+		},
+		"api key": func(l LookupFunc, r app.Role) (bool, error) {
+			c, err := loadAPIKeyWorkerConfig(l, r)
+			return c != nil, err
+		},
+	}
+	for name, load := range loaders {
+		for role, want := range map[app.Role]bool{app.RoleWorker: true, app.RoleAll: true, app.RoleAPI: false,
+			app.RoleControl: false} {
+			if on, err := load(mapLookup(base), role); err != nil || on != want {
+				t.Errorf("%s on %s with the install ID = %t, %v; want %t", name, role, on, err, want)
+			}
+		}
+	}
+	own := map[string]string{envNetworkDeletionWorkerDeployment: testDeploymentID}
+	if c, err := loadNetworkDeletionWorkerConfig(mapLookup(own), app.RoleWorker); err != nil || c == nil {
+		t.Errorf("a worker's own ID alone = %v, %v; want it on", c, err)
+	}
+	private := map[string]string{envDeploymentPublicID: testDeploymentID, envPrivateEndpointWorkerEnabled: "true"}
+	if c, err := loadDeviceAliasWorkerConfig(mapLookup(private), app.RoleWorker); err != nil || c != nil {
+		t.Errorf("the Device alias worker beside a private endpoint worker = %v, %v; want it off", c, err)
 	}
 }

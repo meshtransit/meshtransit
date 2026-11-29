@@ -192,9 +192,10 @@ func TestComposeSizesPostgresForThePools(t *testing.T) {
 		}
 		return strings.Join(compose.Services["postgres"].Command, " ")
 	}
-	// 4 runtime + 2 worker + 4 broker + 10 reserved.
+	// 4 runtime + 4 worker (the background workers run by default) + 4 broker
+	// + 10 reserved.
 	base := command(testConfig(t))
-	for _, want := range []string{"max_connections=20", "shared_buffers=128MB", "autovacuum_work_mem=32MB",
+	for _, want := range []string{"max_connections=22", "shared_buffers=128MB", "autovacuum_work_mem=32MB",
 		"wal_keep_size=256MB", "max_slot_wal_keep_size=1GB"} {
 		if !strings.Contains(base, want) {
 			t.Errorf("postgres command lacks %s: %s", want, base)
@@ -204,7 +205,7 @@ func TestComposeSizesPostgresForThePools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := command(larger); !strings.Contains(got, "max_connections=24") {
+	if got := command(larger); !strings.Contains(got, "max_connections=26") {
 		t.Errorf("a larger runtime pool did not raise max_connections: %s", got)
 	}
 }

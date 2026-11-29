@@ -247,7 +247,7 @@ func TestRenderSizesThePoolsForOneServerAndAdvancedRaisesThem(t *testing.T) {
 	core := parseEnv(t, rendered.Files["core.env"])
 	for name, want := range map[string]string{
 		"MESHTRANSIT_POSTGRES_RUNTIME_MAX_CONNECTIONS":       "4",
-		"MESHTRANSIT_POSTGRES_WORKER_MAX_CONNECTIONS":        "2",
+		"MESHTRANSIT_POSTGRES_WORKER_MAX_CONNECTIONS":        "4",
 		"MESHTRANSIT_IDENTITY_POSTGRES_MAX_OPEN_CONNECTIONS": "4",
 		"MESHTRANSIT_IDENTITY_POSTGRES_MAX_IDLE_CONNECTIONS": "2",
 	} {

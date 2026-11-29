@@ -42,11 +42,16 @@ func (DeviceAliasWorkerConfig) GoString() string { return "config.DeviceAliasWor
 func (DeviceAliasWorkerConfig) LogValue() slog.Value { return slog.StringValue(redactedValue) }
 
 func loadDeviceAliasWorkerConfig(lookup LookupFunc, role app.Role) (*DeviceAliasWorkerConfig, error) {
-	lookup, err := withDeploymentID(lookup, envDeviceAliasWorkerDeployment, settingTrue(lookup, envDeviceAliasWorkerEnabled))
+	enabled := workerEnabled(lookup, role, envDeviceAliasWorkerEnabled, envDeviceAliasWorkerDeployment)
+	// It and the private endpoint worker exclude each other: by default it
+	// gives way to one an operator turned on.
+	if _, set := lookup(envDeviceAliasWorkerEnabled); !set && settingTrue(lookup, envPrivateEndpointWorkerEnabled)() {
+		enabled = "false"
+	}
+	lookup, err := withDeploymentID(lookup, envDeviceAliasWorkerDeployment, func() bool { return enabled == "true" })
 	if err != nil {
 		return nil, err
 	}
-	enabled := valueOrDefault(lookup, envDeviceAliasWorkerEnabled, "false")
 	if enabled != "true" && enabled != "false" {
 		return nil, settingError(envDeviceAliasWorkerEnabled)
 	}

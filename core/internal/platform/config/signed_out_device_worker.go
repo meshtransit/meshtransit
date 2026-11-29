@@ -34,11 +34,11 @@ func (SignedOutDeviceWorkerConfig) GoString() string {
 func (SignedOutDeviceWorkerConfig) LogValue() slog.Value { return slog.StringValue(redactedValue) }
 
 func loadSignedOutDeviceWorkerConfig(lookup LookupFunc, role app.Role) (*SignedOutDeviceWorkerConfig, error) {
-	lookup, err := withDeploymentID(lookup, envSignedOutDeviceWorkerDeployment, settingTrue(lookup, envSignedOutDeviceWorkerEnabled))
+	enabled := workerEnabled(lookup, role, envSignedOutDeviceWorkerEnabled, envSignedOutDeviceWorkerDeployment)
+	lookup, err := withDeploymentID(lookup, envSignedOutDeviceWorkerDeployment, func() bool { return enabled == "true" })
 	if err != nil {
 		return nil, err
 	}
-	enabled := valueOrDefault(lookup, envSignedOutDeviceWorkerEnabled, "false")
 	if enabled != "true" && enabled != "false" {
 		return nil, settingError(envSignedOutDeviceWorkerEnabled)
 	}

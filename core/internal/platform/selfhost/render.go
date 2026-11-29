@@ -221,8 +221,10 @@ const postgresReserved = 10
 
 // onePostgresBudget are the connection pools of the one-server installation.
 var onePostgresBudget = map[string]string{
-	"MESHTRANSIT_POSTGRES_RUNTIME_MAX_CONNECTIONS":       "4",
-	"MESHTRANSIT_POSTGRES_WORKER_MAX_CONNECTIONS":        "2",
+	"MESHTRANSIT_POSTGRES_RUNTIME_MAX_CONNECTIONS": "4",
+	// The background workers run by default (TD-OPS-40): room for a long
+	// Network deletion and a summary count beside the revision dispatcher.
+	"MESHTRANSIT_POSTGRES_WORKER_MAX_CONNECTIONS":        "4",
 	"MESHTRANSIT_IDENTITY_POSTGRES_MAX_OPEN_CONNECTIONS": "4",
 	"MESHTRANSIT_IDENTITY_POSTGRES_MAX_IDLE_CONNECTIONS": "2",
 }
@@ -231,25 +233,28 @@ func coreSettings(config Config, state State, layout Layout, relayDigest string)
 	secret := func(name string) string { return filepath.Join(layout.SecretsDir, name) }
 	denied := relayPrefixes(config)
 	settings := map[string]string{
-		"MESHTRANSIT_ROLE":                                       "all",
-		"MESHTRANSIT_HEALTH_ADDRESS":                             healthAddress,
-		"MESHTRANSIT_POSTGRES_ADDRESS":                           postgresAddress,
-		"MESHTRANSIT_POSTGRES_DATABASE":                          coreDatabase,
-		"MESHTRANSIT_POSTGRES_CA_FILE":                           secret("ca.crt"),
-		"MESHTRANSIT_POSTGRES_RUNTIME_USER":                      "mesh_all",
-		"MESHTRANSIT_POSTGRES_RUNTIME_PASSWORD_FILE":             secret("postgres-all-password"),
-		"MESHTRANSIT_POSTGRES_WORKER_USER":                       "mesh_worker",
-		"MESHTRANSIT_POSTGRES_WORKER_PASSWORD_FILE":              secret("postgres-worker-password"),
-		"MESHTRANSIT_REDIS_ADDRESS":                              redisAddress,
-		"MESHTRANSIT_REDIS_USERNAME":                             "meshtransit",
-		"MESHTRANSIT_REDIS_PASSWORD_FILE":                        secret("redis-password"),
-		"MESHTRANSIT_REDIS_CA_FILE":                              secret("ca.crt"),
-		"MESHTRANSIT_RELAY_AUTHORITY_ENABLED":                    "true",
-		"MESHTRANSIT_RELAY_SIGNING_KEY_FILE":                     secret("relay-signing.key"),
-		"MESHTRANSIT_RELAY_MAP_FILE":                             filepath.Join(layout.RunDir, "relay-map.json"),
-		"MESHTRANSIT_RELAY_MAP_SHA256":                           relayDigest,
-		"MESHTRANSIT_RELAY_TRUSTED_PROXY_CIDRS":                  trustedProxy,
-		"MESHTRANSIT_RELAY_DEPLOYMENT_PUBLIC_ID":                 state.DeploymentID,
+		"MESHTRANSIT_ROLE":                           "all",
+		"MESHTRANSIT_HEALTH_ADDRESS":                 healthAddress,
+		"MESHTRANSIT_POSTGRES_ADDRESS":               postgresAddress,
+		"MESHTRANSIT_POSTGRES_DATABASE":              coreDatabase,
+		"MESHTRANSIT_POSTGRES_CA_FILE":               secret("ca.crt"),
+		"MESHTRANSIT_POSTGRES_RUNTIME_USER":          "mesh_all",
+		"MESHTRANSIT_POSTGRES_RUNTIME_PASSWORD_FILE": secret("postgres-all-password"),
+		"MESHTRANSIT_POSTGRES_WORKER_USER":           "mesh_worker",
+		"MESHTRANSIT_POSTGRES_WORKER_PASSWORD_FILE":  secret("postgres-worker-password"),
+		"MESHTRANSIT_REDIS_ADDRESS":                  redisAddress,
+		"MESHTRANSIT_REDIS_USERNAME":                 "meshtransit",
+		"MESHTRANSIT_REDIS_PASSWORD_FILE":            secret("redis-password"),
+		"MESHTRANSIT_REDIS_CA_FILE":                  secret("ca.crt"),
+		"MESHTRANSIT_RELAY_AUTHORITY_ENABLED":        "true",
+		"MESHTRANSIT_RELAY_SIGNING_KEY_FILE":         secret("relay-signing.key"),
+		"MESHTRANSIT_RELAY_MAP_FILE":                 filepath.Join(layout.RunDir, "relay-map.json"),
+		"MESHTRANSIT_RELAY_MAP_SHA256":               relayDigest,
+		"MESHTRANSIT_RELAY_TRUSTED_PROXY_CIDRS":      trustedProxy,
+		"MESHTRANSIT_RELAY_DEPLOYMENT_PUBLIC_ID":     state.DeploymentID,
+		// The installation's ID: the background workers run by default with it
+		// (TD-OPS-40).
+		"MESHTRANSIT_DEPLOYMENT_PUBLIC_ID":                       state.DeploymentID,
 		"MESHTRANSIT_ENROLLMENT_DIGEST_ACTIVE_KEY_ID":            "enrollment-v1",
 		"MESHTRANSIT_ENROLLMENT_DIGEST_ACTIVE_KEY_FILE":          secret("enrollment-digest.key"),
 		"MESHTRANSIT_CONTROL_ADDRESS":                            controlAddress,

@@ -5,6 +5,17 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (TD-OPS-40): the background workers that keep stored state right
+  run by default on a worker (or `all`) role that knows its installation ID
+  (`MESHTRANSIT_DEPLOYMENT_PUBLIC_ID` or the worker's own ID): Network
+  deletion, signed-out Device removal, access and enforcement ledgers,
+  Network summaries, Device aliases, contract expiry (and the API key
+  worker). Set `MESHTRANSIT_<NAME>_WORKER_ENABLED=false` to switch one off.
+  Setting only a worker's own `…_DEPLOYMENT_PUBLIC_ID` now turns it on
+  (before, it was refused). The Device alias worker gives way to an enabled
+  private endpoint worker. Self-host now sets the installation ID, so they
+  run there too, with a worker pool of 4 connections (was 2); the chart sets
+  it when its bootstrap runs.
 - core (TD-SEC-113): audit exports have their own budget, per Workspace and
   caller (4 in a row, then one every 30 s; a person's API keys share one
   budget, apart from the person's own), and each Core builds at most two at
