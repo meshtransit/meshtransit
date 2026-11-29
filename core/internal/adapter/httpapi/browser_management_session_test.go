@@ -28,6 +28,8 @@ func TestBrowserManagementReadsSessionInOneAdmission(t *testing.T) {
 	scope := body.Data.ManagementScope
 	validBody := body.Data.Capabilities.DeploymentProfile == "self_hosted" &&
 		body.Data.Capabilities.CapabilityRevision == 7 &&
+		// The start read says this Core makes keys, as the capability read does.
+		body.Data.Capabilities.APIKeys &&
 		scope.PrincipalID == expected.PrincipalID().String() &&
 		scope.Workspace.ID == "01890f00-0000-7000-8000-000000000101" && len(scope.Networks) == 1 &&
 		scope.Networks[0].ID == "01890f00-0000-7000-8000-000000000202" &&

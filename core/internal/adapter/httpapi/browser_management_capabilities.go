@@ -67,13 +67,21 @@ func (browser *BrowserManagement) readDeploymentCapabilities(
 		)
 		return nil
 	}
-	view := deploymentCapabilityView(capabilities)
-	view.APIKeys = browser.management.apiKeyManager != nil && browser.management.apiKeyManager.CanCreate()
-	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, view)
+	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK,
+		deploymentCapabilityView(capabilities, browser.makesAPIKeys()))
 	return nil
 }
 
-func deploymentCapabilityView(capabilities sessioncontext.DeploymentCapabilities) deploymentCapabilityResponse {
+// makesAPIKeys reports whether this Core makes personal API keys: it holds
+// their digest keyring.
+func (browser *BrowserManagement) makesAPIKeys() bool {
+	return browser.management.apiKeyManager != nil && browser.management.apiKeyManager.CanCreate()
+}
+
+// deploymentCapabilityView is the capabilities document, for the capability
+// read and the Console start read alike.
+func deploymentCapabilityView(capabilities sessioncontext.DeploymentCapabilities,
+	apiKeys bool) deploymentCapabilityResponse {
 	return deploymentCapabilityResponse{
 		DeploymentProfile:   string(capabilities.Profile()),
 		WorkspaceMode:       string(capabilities.WorkspaceMode()),
@@ -84,6 +92,7 @@ func deploymentCapabilityView(capabilities sessioncontext.DeploymentCapabilities
 		CloudBilling:        capabilities.CloudBilling(),
 		PlatformOperations:  capabilities.PlatformOperations(),
 		CapabilityRevision:  capabilities.Revision(),
+		APIKeys:             apiKeys,
 	}
 }
 

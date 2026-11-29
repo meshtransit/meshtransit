@@ -101,7 +101,8 @@ func (browser *BrowserManagement) readSession(
 		return nil
 	}
 	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, sessionEnvelope{
-		Data:          sessionData{Capabilities: deploymentCapabilityView(capabilities), ManagementScope: scope},
+		Data: sessionData{Capabilities: deploymentCapabilityView(capabilities, browser.makesAPIKeys()),
+			ManagementScope: scope},
 		NextPageToken: next,
 		CorrelationID: correlationID.String(),
 	})
