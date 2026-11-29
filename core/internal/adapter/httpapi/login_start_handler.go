@@ -301,6 +301,10 @@ func (handler *LoginStartHandler) validRequest(request *http.Request) bool {
 	if len(fetchSite) > 1 || len(fetchSite) == 1 && fetchSite[0] != "same-origin" {
 		return false
 	}
+	// An unknown or repeated sign-up choice refuses the start before any effect.
+	if _, err := oidc.ParseLoginIntentHeaders(request.Header); err != nil {
+		return false
+	}
 	return request.ContentLength >= 0 && request.ContentLength <= maximumLoginBodyBytes && len(request.TransferEncoding) == 0
 }
 
@@ -412,6 +416,22 @@ func (handler *LoginStartHandler) startResponse(ctx context.Context, headers htt
 	cookies := []*http.Cookie{cookie, oidc.ExpiredLoginInitiationCookie()}
 	if present, stepUpErr := oidc.ReadStepUpCookie(headers); present || stepUpErr != nil {
 		cookies = append(cookies, oidc.ExpiredStepUpCookie())
+	}
+	// A sign-up choice is sealed to this start's pre-auth handle. A sign-in
+	// clears an older choice (which names another handle and would not
+	// verify anyway).
+	intent, intentErr := oidc.ParseLoginIntentHeaders(headers)
+	if intentErr != nil {
+		return nil, nil, ErrInvalidLoginHTTP
+	}
+	_, olderChoice := (&http.Request{Header: headers}).Cookie(oidc.LoginIntentCookieName)
+	if intent.Signup() || olderChoice == nil {
+		sealed, sealErr := handler.options.Initiation.LoginIntentCookie(intent, result.PreAuthCookie(),
+			result.Created().ExpiresAt(), handler.options.Clock.Now())
+		if sealErr != nil {
+			return nil, nil, ErrInvalidLoginHTTP
+		}
+		cookies = append(cookies, sealed)
 	}
 	return body, cookies, err
 }

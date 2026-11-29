@@ -230,6 +230,8 @@ VALUES ($1::UUID, 1, 101, 'newcomer.k@example.test', 'auditor', $2, now() + INTE
 		}
 		return exchange, invitations.AcceptInvitation(ctx, oidcauth.InvitationAcceptance{
 			Lookup: lookup, Proof: oidcauth.NewInvitationProof(digest), Email: exchange.Identity().Profile().Email(),
+			Consent: oidcauth.SignupConsent{TermsVersion: "2026-11", Marketing: true,
+				MarketingTextVersion: oidcauth.MarketingTextVersion},
 		})
 	}
 	// The link alone is not enough: a sign-in that proves another address, a
@@ -277,6 +279,9 @@ WHERE invitation.public_id = $1::UUID`, invitationID).Scan(&state, &displayName,
 		t.Fatalf("accepted = %s %s members=%d roles=%d networks=%d/%d", state, displayName, memberships, roles,
 			networks, activeNetworks)
 	}
+	// Schema 339: the invitation created the Account, so its consent is kept.
+	assertAccountConsent(ctx, t, admin, `SELECT accepted_by_principal_id FROM mesh.workspace_invitation
+WHERE public_id = '`+invitationID+`'`, "invitation", "2026-11", true)
 	resolver, err := oidcauth.NewSubjectResolutionService(
 		oidcauth.SubjectResolutionOptions{RequestTimeout: 10 * time.Second, MaxConcurrent: 1},
 		oidcauth.SubjectResolutionDependencies{Subjects: authStore, Keys: keys, Clock: oidcauth.SystemStartClock{},

@@ -34,7 +34,11 @@ type LoginDispatcher struct {
 	metrics      *loginDispatchTelemetry
 	// routes holds every connector's login, the default included, when the
 	// broker has more than one (schema 337); options is their public list.
-	routes  map[string]*BrowserLogin
+	routes     map[string]*BrowserLogin
+	connectors []LoginRouteOption
+	// signup is what login/options says about sign-up (schema 339); nil
+	// says nothing, as an older Core did.
+	signup  *LoginSignupTerms
 	options []byte
 }
 
@@ -96,6 +100,7 @@ func (dispatcher *LoginDispatcher) WithRegistration(
 	withPage.metrics = dispatcher.metrics
 	withPage.invitations = dispatcher.invitations
 	withPage.routes, withPage.options = dispatcher.routes, dispatcher.options
+	withPage.connectors, withPage.signup = dispatcher.connectors, dispatcher.signup
 	return withPage, nil
 }
 

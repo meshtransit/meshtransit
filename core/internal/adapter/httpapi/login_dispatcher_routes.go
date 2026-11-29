@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"meshtransit.net/core/internal/adapter/oidc"
+	"meshtransit.net/core/internal/domain/identity/oidcauth"
 )
 
 // Schema 337: the broker's connectors are separate login routes, each with
@@ -89,15 +90,57 @@ func (dispatcher *LoginDispatcher) WithLoginOptions(options []LoginRouteOption) 
 	if len(listed) != len(routes) {
 		return nil, ErrInvalidLoginDispatcher
 	}
-	encoded, err := json.Marshal(struct {
-		Connectors []LoginRouteOption `json:"connectors"`
-	}{slices.Clone(options)})
+	copied := *dispatcher
+	copied.connectors = slices.Clone(options)
+	encoded, err := copied.encodeLoginOptions()
 	if err != nil {
 		return nil, ErrInvalidLoginDispatcher
 	}
-	copied := *dispatcher
 	copied.options = encoded
 	return &copied, nil
+}
+
+// LoginSignupTerms is what the sign-up pages need from Core before a
+// sign-in: the terms version a sign-up accepts (empty when the deployment
+// publishes none) and whether a person may sign up at all.
+type LoginSignupTerms struct {
+	TermsVersion string
+	Open         bool
+}
+
+// WithSignupTerms adds the sign-up terms to login/options.
+func (dispatcher *LoginDispatcher) WithSignupTerms(terms LoginSignupTerms) (*LoginDispatcher, error) {
+	if dispatcher == nil || dispatcher.metrics == nil ||
+		terms.TermsVersion != "" && !oidcauth.ValidConsentVersion(terms.TermsVersion) {
+		return nil, ErrInvalidLoginDispatcher
+	}
+	copied := *dispatcher
+	copied.signup = &terms
+	encoded, err := copied.encodeLoginOptions()
+	if err != nil {
+		return nil, ErrInvalidLoginDispatcher
+	}
+	copied.options = encoded
+	return &copied, nil
+}
+
+// encodeLoginOptions writes the public list: the connectors (the default
+// alone when none were listed) and, when set, the sign-up terms.
+func (dispatcher *LoginDispatcher) encodeLoginOptions() ([]byte, error) {
+	connectors := dispatcher.connectors
+	if len(connectors) == 0 {
+		connectors = []LoginRouteOption{{Connector: dispatcher.browser.reader.route.ConnectorID()}}
+	}
+	body := struct {
+		Connectors   []LoginRouteOption `json:"connectors"`
+		TermsVersion string             `json:"terms_version,omitempty"`
+		SignupOpen   *bool              `json:"signup_open,omitempty"`
+	}{Connectors: connectors}
+	if dispatcher.signup != nil {
+		open := dispatcher.signup.Open
+		body.TermsVersion, body.SignupOpen = dispatcher.signup.TermsVersion, &open
+	}
+	return json.Marshal(body)
 }
 
 // startLogin picks the route of a prepare or start request.
@@ -176,9 +219,7 @@ func (writer *routeHintWriter) Unwrap() http.ResponseWriter { return writer.Resp
 func (dispatcher *LoginDispatcher) serveLoginOptions(response http.ResponseWriter) {
 	body := dispatcher.options
 	if body == nil {
-		encoded, err := json.Marshal(struct {
-			Connectors []LoginRouteOption `json:"connectors"`
-		}{[]LoginRouteOption{{Connector: dispatcher.browser.reader.route.ConnectorID()}}})
+		encoded, err := dispatcher.encodeLoginOptions()
 		if err != nil {
 			http.Error(response, "unavailable", http.StatusServiceUnavailable)
 			return

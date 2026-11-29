@@ -40,3 +40,18 @@ func TestLoadSignupConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadTermsVersion(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{"2026-11": true, "v2.1": true, "": false, "2026 11": false,
+		"-v1": false, "a234567890123456789012345678901234": false} {
+		lookup := func(key string) (string, bool) { return value, key == envTermsVersion }
+		got, err := loadTermsVersion(lookup)
+		if (err == nil) != want || want && got != value {
+			t.Errorf("loadTermsVersion(%q) = %q, %v", value, got, err)
+		}
+	}
+	if got, err := loadTermsVersion(func(string) (string, bool) { return "", false }); got != "" || err != nil {
+		t.Fatalf("unset = %q, %v", got, err)
+	}
+}

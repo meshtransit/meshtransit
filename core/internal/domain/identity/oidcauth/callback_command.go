@@ -46,6 +46,9 @@ type CallbackCommandParams struct {
 	// SignupSource bounds self sign-up per source network; zero refuses a
 	// sign-up where one is enabled.
 	SignupSource SignupSource
+	// Intent is what the person chose before the provider; the zero value
+	// (a sign-in) creates no Account.
+	Intent LoginIntent
 }
 
 // String redacts even invalid callback construction input.
@@ -84,7 +87,8 @@ func (command CallbackCommand) IsValid() bool {
 	case CallbackCodeReceived:
 		return params.Code.IsValid() && len(params.Code.value) <= maxCallbackCodeBytes
 	case CallbackProviderErrorReceived:
-		return params.Code == (Code{}) && !params.Invitation.IsValid() && !params.SignupSource.IsValid()
+		return params.Code == (Code{}) && !params.Invitation.IsValid() && !params.SignupSource.IsValid() &&
+			params.Intent == (LoginIntent{})
 	default:
 		return false
 	}
@@ -127,3 +131,19 @@ func (command CallbackCommand) WithSignupSource(source SignupSource) (CallbackCo
 	}
 	return command, nil
 }
+
+// WithIntent returns the command with the person's sign-up choice; a provider
+// error never carries one.
+func (command CallbackCommand) WithIntent(intent LoginIntent) (CallbackCommand, error) {
+	if !command.IsValid() {
+		return CallbackCommand{}, ErrInvalidCallback
+	}
+	command.params.Intent = intent
+	if !command.IsValid() {
+		return CallbackCommand{}, ErrInvalidCallback
+	}
+	return command, nil
+}
+
+// Intent returns the sign-up choice the command carries; it holds no secret.
+func (command CallbackCommand) Intent() LoginIntent { return command.params.Intent }

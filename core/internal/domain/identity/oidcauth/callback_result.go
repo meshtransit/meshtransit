@@ -26,6 +26,9 @@ const (
 	CallbackCommitUnknown
 	// CallbackCleanupFailed reports failed joined cleanup; expiry remains required.
 	CallbackCleanupFailed
+	// CallbackNoAccount means an identity with no Account signed in without
+	// choosing to sign up: confirmed no-grant erasure, nothing created.
+	CallbackNoAccount
 )
 
 // String maps arbitrary observation values into a fixed bounded label set.
@@ -45,6 +48,8 @@ func (outcome CallbackOutcome) String() string {
 		return "commit_unknown"
 	case CallbackCleanupFailed:
 		return "cleanup_failed"
+	case CallbackNoAccount:
+		return "no_account"
 	default:
 		return "unknown"
 	}
@@ -64,6 +69,9 @@ type CallbackObserver interface {
 type CallbackResult struct {
 	issued  IssueResult
 	failure FailureResult
+	// noAccount is set with failure when the identity had no Account.
+	noAccount    NoAccount
+	hasNoAccount bool
 }
 
 // IsValid checks confirmed result shape, not current durable authority or RBAC.
@@ -76,6 +84,14 @@ func (result CallbackResult) Issued() IssueResult { return result.issued }
 
 // Failure returns confirmed no-grant erasure; zero for an issued Session result.
 func (result CallbackResult) Failure() FailureResult { return result.failure }
+
+// NoAccount reports a no-grant result whose identity had no Account.
+func (result CallbackResult) NoAccount() (NoAccount, bool) {
+	if !result.IsValid() || !result.failure.IsValid() || !result.hasNoAccount {
+		return NoAccount{}, false
+	}
+	return result.noAccount, true
+}
 
 // Route returns the original confirmed route, never request-selected scope.
 // A zero or ambiguous result has no route. Metadata alone grants no authority.
@@ -132,6 +148,8 @@ func callbackOutcome(result CallbackResult, err error) CallbackOutcome {
 		return CallbackRejected
 	case result.IsValid() && result.issued.IsValid():
 		return CallbackIssued
+	case result.IsValid() && result.failure.IsValid() && result.hasNoAccount:
+		return CallbackNoAccount
 	case result.IsValid() && result.failure.IsValid():
 		return CallbackFailed
 	default:

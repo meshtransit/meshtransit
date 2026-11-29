@@ -18,10 +18,12 @@ import (
 )
 
 // Schema 160: the invitation is consumed only when $17, the address the
-// provider verified for this sign-in, equals the invited address.
-const acceptWorkspaceInvitationSQL = `SELECT mesh_ops.accept_workspace_invitation_v2(
+// provider verified for this sign-in, equals the invited address. Schema 339
+// (v3) records $18–$20 when the invitation creates the Account.
+const acceptWorkspaceInvitationSQL = `SELECT mesh_ops.accept_workspace_invitation_v3(
  $1::UUID,$2::UUID,$3::UUID,$4::BIGINT,$5::BIGINT,$6::UUID,$7::BIGINT,$8::BYTEA,$9::TIMESTAMPTZ,
- $10::TEXT,$11::TEXT,$12::BYTEA,$13::TEXT,$14::BYTEA,$15::BYTEA,$16::UUID,$17::TEXT)::TEXT`
+ $10::TEXT,$11::TEXT,$12::BYTEA,$13::TEXT,$14::BYTEA,$15::BYTEA,$16::UUID,$17::TEXT,
+ $18::TEXT,$19::BOOLEAN,$20::TEXT)::TEXT`
 
 // invitationEmailDigestDomain separates the evidence digest of an accepting
 // address from every other digest.
@@ -76,7 +78,8 @@ func invitationAcceptanceError(err error) error {
 // of one consuming sign-in, with evidence on the Workspace stream whose actor
 // is the accepting principal. The sign-in then resolves the subject as usual.
 func (store *InvitationStore) AcceptInvitation(ctx context.Context, acceptance oidcauth.InvitationAcceptance) error {
-	if !acceptance.Lookup.IsValid() || !acceptance.Proof.IsValid() || acceptance.Email == "" {
+	if !acceptance.Lookup.IsValid() || !acceptance.Proof.IsValid() || acceptance.Email == "" ||
+		!acceptance.Consent.IsValid() {
 		return oidcauth.RefuseInvitation(oidcauth.InvitationRefusalInvalid)
 	}
 	changeID, err := publicid.New()
@@ -104,7 +107,8 @@ func (store *InvitationStore) AcceptInvitation(ctx context.Context, acceptance o
 			route.ProviderID().String(), route.ClientID().String(), route.ProviderGeneration(), route.RecoveryEpoch(),
 			snapshot.TransactionID().String(), claimed.Version(), hash[:], claimed.ConsumedAt(),
 			digests[0].Algorithm(), digests[0].KeyID().String(), active[:], previousID, previousBytes, token[:],
-			changeID.String(), acceptance.Email).Scan(&encoded); err != nil {
+			changeID.String(), acceptance.Email, nullableText(acceptance.Consent.TermsVersion),
+			acceptance.Consent.Marketing, acceptance.Consent.MarketingTextVersion).Scan(&encoded); err != nil {
 			return false, invitationAcceptanceError(err)
 		}
 		var record invitationAcceptanceRecord
@@ -128,17 +132,19 @@ func (store *InvitationStore) AcceptInvitation(ctx context.Context, acceptance o
 			aggregateID: invitationID, version: record.InvitationVersion, action: "member.invitation_accepted",
 			permission: "member.invite", after: after, actor: principal, deployment: route.DeploymentID().String(),
 			payload: struct {
-				WorkspaceID    string `json:"workspace_id"`
-				InvitationID   string `json:"invitation_id"`
-				PrincipalID    string `json:"principal_id"`
-				AccountCreated bool   `json:"account_created"`
-				Joined         bool   `json:"joined"`
-				NetworkCount   int    `json:"network_count"`
-				Role           string `json:"role,omitempty"`
-				Transaction    string `json:"auth_transaction_id"`
-				EmailDigest    string `json:"verified_email_sha256"`
+				WorkspaceID    string          `json:"workspace_id"`
+				InvitationID   string          `json:"invitation_id"`
+				PrincipalID    string          `json:"principal_id"`
+				AccountCreated bool            `json:"account_created"`
+				Joined         bool            `json:"joined"`
+				NetworkCount   int             `json:"network_count"`
+				Role           string          `json:"role,omitempty"`
+				Transaction    string          `json:"auth_transaction_id"`
+				EmailDigest    string          `json:"verified_email_sha256"`
+				Consent        *consentPayload `json:"consent,omitempty"`
 			}{workspaceID.String(), invitationID.String(), principal.String(), *record.AccountCreated, *record.Joined,
-				*record.NetworkCount, role, snapshot.TransactionID().String(), hex.EncodeToString(emailDigest[:])},
+				*record.NetworkCount, role, snapshot.TransactionID().String(), hex.EncodeToString(emailDigest[:]),
+				invitationConsent(*record.AccountCreated, acceptance.Consent)},
 			outboxClass: "member.invitation_accepted",
 			outbox: struct {
 				WorkspaceID  string `json:"workspace_id"`
@@ -193,4 +199,14 @@ func (store *InvitationStore) PreviewInvitation(ctx context.Context, digest [32]
 		return invitation.Preview{}, err
 	}
 	return preview, nil
+}
+
+// invitationConsent is the consent evidence of an invitation that created
+// the Account; an existing Account recorded its own when it was created.
+func invitationConsent(created bool, consent oidcauth.SignupConsent) *consentPayload {
+	if !created {
+		return nil
+	}
+	payload := newConsentPayload(consent)
+	return &payload
 }

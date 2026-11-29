@@ -37,6 +37,11 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   const panel = document.getElementById("login-panel");
   const restart = document.getElementById("login-restart");
   const failure = "Sign-in could not be completed. Restart sign-in to try again.";
+  // An identity with no Account goes to the Console page that lets the
+  // person sign up or try another method; its details ride in the fragment,
+  // which never reaches a server log.
+  const noAccountPath = "/signin/no-account";
+  const noAccountBody = /^\{"outcome":"no_account"(,"connector":"[A-Za-z0-9_-]{1,64}")?(,"email":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}")?,"signup_open":(true|false)\}$/;
   let started = false;
   let controller;
 
@@ -77,12 +82,20 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
       // Accept only the two Core-owned canonical encodings; duplicates/aliases
       // and unrelated fields cannot be silently normalized by JSON.parse.
       const canonical = /^\{"csrf_token":"[A-Za-z0-9_-]{1,512}","expires_in":[1-9][0-9]{0,2}\}$/.test(text) ||
-        /^\{"return_path":"\/[A-Za-z0-9/._~-]{0,255}"\}$/.test(text);
+        /^\{"return_path":"\/[A-Za-z0-9/._~-]{0,255}"\}$/.test(text) || noAccountBody.test(text);
       if (!canonical) throw new Error("rejected");
       return JSON.parse(text);
     } finally {
       reader.releaseLock();
     }
+  }
+
+  function noAccountFragment(completed) {
+    const parts = [];
+    if (typeof completed.connector === "string") parts.push("connector=" + encodeURIComponent(completed.connector));
+    if (typeof completed.email === "string") parts.push("email=" + encodeURIComponent(completed.email));
+    parts.push("signup=" + (completed.signup_open === true ? "1" : "0"));
+    return parts.join("&");
   }
 
   function post(path, token) {
@@ -121,8 +134,14 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
       }
       token = prepared.csrf_token;
       const completed = await readJSON(await post(cleanPath, token));
-      if (!exactObject(completed, ["return_path"]) || completed.return_path !== expectedPath ||
-          controller.signal.aborted) throw new Error("rejected");
+      if (controller.signal.aborted) throw new Error("rejected");
+      if (completed.outcome === "no_account") {
+        window.location.replace(noAccountPath + "#" + noAccountFragment(completed));
+        return;
+      }
+      if (!exactObject(completed, ["return_path"]) || completed.return_path !== expectedPath) {
+        throw new Error("rejected");
+      }
       window.location.replace(expectedPath);
     } catch {
       fail();

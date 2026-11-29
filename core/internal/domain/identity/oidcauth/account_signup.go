@@ -43,17 +43,25 @@ type AccountSignup struct {
 	Lookup      SubjectLookup
 	Source      SignupSource
 	DisplayName string
+	// Create lets an identity with no Account get one; without it the store
+	// creates nothing and answers ErrNoAccount (schema 339).
+	Create bool
+	// Consent is recorded with a created Account.
+	Consent SignupConsent
 }
 
 // AccountSignupStore creates the Account and its Workspace in one committed
-// unit when the identity has none, and does nothing when it has one.
+// unit when the identity has none and Create is set, does nothing when it
+// has one, and answers ErrNoAccount when it has none and Create is not set.
 type AccountSignupStore interface {
 	SignUp(ctx context.Context, signup AccountSignup) error
 }
 
 // signUp runs between the exchange and subject resolution when the browser
-// presented no invitation. A known identity passes through untouched.
-func (service *CallbackService) signUp(ctx context.Context, exchange ExchangeResult, source SignupSource) error {
+// presented no invitation. A known identity passes through untouched; an
+// unknown one gets an Account only when the person chose to sign up.
+func (service *CallbackService) signUp(ctx context.Context, exchange ExchangeResult, source SignupSource,
+	intent LoginIntent) error {
 	if service.signups == nil || service.subjectKeys == nil {
 		return nil
 	}
@@ -70,9 +78,13 @@ func (service *CallbackService) signUp(ctx context.Context, exchange ExchangeRes
 	}
 	signup := AccountSignup{
 		Lookup: lookup, Source: source, DisplayName: exchange.identity.Profile().DisplayName(signupFallbackName),
+		Create: intent.Signup(), Consent: consentFor(service.termsVersion, intent),
 	}
 	if err := service.signups.SignUp(ctx, signup); err != nil {
-		if errors.Is(err, ErrSignupRejected) {
+		switch {
+		case errors.Is(err, ErrNoAccount):
+			return ErrNoAccount
+		case errors.Is(err, ErrSignupRejected):
 			return ErrSignupRejected
 		}
 		return ErrSignupUnavailable

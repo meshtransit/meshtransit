@@ -69,10 +69,13 @@ func (service *CallbackService) CompleteBrowser(
 		return result, service.failBeforeIssue(ctx, receipt, err)
 	}
 	if params.Invitation.IsValid() {
-		if err := service.acceptInvitation(ctx, exchange, params.Invitation); err != nil {
+		if err := service.acceptInvitation(ctx, exchange, params.Invitation, params.Intent); err != nil {
 			return result, service.failBeforeIssue(ctx, receipt, err)
 		}
-	} else if err := service.signUp(ctx, exchange, params.SignupSource); err != nil {
+	} else if err := service.signUp(ctx, exchange, params.SignupSource, params.Intent); err != nil {
+		if errors.Is(err, ErrNoAccount) {
+			return service.noAccount(ctx, receipt, exchange)
+		}
 		return result, service.failBeforeIssue(ctx, receipt, err)
 	}
 	service.recordEmail(ctx, exchange)
@@ -92,6 +95,23 @@ func (service *CallbackService) CompleteBrowser(
 		return result, errors.Join(ErrCallbackRejected, ctx.Err())
 	}
 	return CallbackResult{issued: issued}, nil
+}
+
+// noAccount ends a sign-in whose identity has no Account like a provider
+// error: confirmed no-grant erasure, no email recorded, no subject created.
+func (service *CallbackService) noAccount(ctx context.Context, receipt ClaimResult, exchange ExchangeResult) (
+	CallbackResult, error) {
+	failure, err := service.failConfirmed(ctx, receipt)
+	if err != nil {
+		return CallbackResult{}, err
+	}
+	now := service.clock.Now()
+	if ctx.Err() != nil || !authorityTimeReached(now, failure.terminal.at) || !liveClaimAtLocalClock(receipt.claimed, now) {
+		return CallbackResult{}, errors.Join(ErrCallbackRejected, ctx.Err())
+	}
+	found := NoAccount{connector: exchange.claimed.snapshot.Route().ConnectorID(),
+		email: exchange.identity.Profile().Email(), signupOpen: service.signups != nil}
+	return CallbackResult{failure: failure, noAccount: found, hasNoAccount: true}, nil
 }
 
 func (service *CallbackService) failBeforeIssue(ctx context.Context, receipt ClaimResult, cause error) error {

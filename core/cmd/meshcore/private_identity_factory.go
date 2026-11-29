@@ -70,6 +70,9 @@ type privateIdentityFactoryDependencies struct {
 	Mailer invitation.Mailer
 	// Signup enables self sign-up with these limits; nil leaves it off.
 	Signup *config.SignupConfig
+	// TermsVersion is the terms of service a new Account accepts; empty
+	// records none (schema 339).
+	TermsVersion string
 	// Interchange is shown with the Private Interchange relay command.
 	Interchange *config.InterchangeConfig
 	// FlowLog holds the connection log receiver's credential key; nil
@@ -567,6 +570,7 @@ func composePrivateIdentityFactory(
 		return nil, errInvalidPrivateIdentityComposition
 	}
 	application.RouteOptions = owner.connectors.options(ctx)
+	application.Signup = httpapi.LoginSignupTerms{TermsVersion: dependencies.TermsVersion, Open: signups != nil}
 	owner.identity, err = composePrivateIdentity(ctx, keys, application, privateIdentityPorts{
 		Admission: transactions, Metadata: owner.discovery, Creations: transactions, Committed: transactions,
 		CreationClock: transactions, Pending: transactions, Claims: transactions, Failures: transactions, Issues: transactions,

@@ -772,6 +772,7 @@ func Catalog() []Migration {
 		newMigration(336, "Live API keys counted by the digest key that verifies them", apiKeyCountByDigestKeySQL),
 		newMigration(337, "Each identity broker connector is its own identity provider", identityConnectorProvidersSQL),
 		newMigration(338, "A broker credential change ends the person's sign-in Sessions", identityCredentialChangesSQL),
+		newMigration(339, "Sign-in no longer creates an Account unasked; consent is kept", accountConsentSignupIntentSQL),
 	}
 }
 
@@ -1565,3 +1566,6 @@ var identityConnectorProvidersSQL string
 
 //go:embed 000338_identity_credential_changes.up.sql
 var identityCredentialChangesSQL string
+
+//go:embed 000339_account_consent_signup_intent.up.sql
+var accountConsentSignupIntentSQL string

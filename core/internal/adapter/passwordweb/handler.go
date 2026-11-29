@@ -77,8 +77,11 @@ type Options struct {
 	Registration string
 	Turnstile    Turnstile // nil: no challenge (self-host default)
 	SiteKey      string
-	Now          func() time.Time
-	Logger       *slog.Logger
+	// SignupURL is the Console page that finishes creating the MeshTransit
+	// account after the email is verified (schema 339); empty shows none.
+	SignupURL string
+	Now       func() time.Time
+	Logger    *slog.Logger
 }
 
 // Handler serves <issuer>/password/*.
@@ -97,11 +100,21 @@ func NewHandler(options Options) (*Handler, error) {
 	validMode := options.Registration == RegistrationOpen || options.Registration == RegistrationDisabled
 	if !validIssuer || options.ConnectorID == "" || options.Store == nil || !options.Keys.valid() || !ok ||
 		active == nil || !options.Policy.Valid() || !validMode || options.Now == nil || options.Logger == nil ||
-		(options.Turnstile == nil) != (options.SiteKey == "") {
+		(options.Turnstile == nil) != (options.SiteKey == "") || !validSignupURL(options.SignupURL) {
 		return nil, errInvalidOptions
 	}
 	return &Handler{options: options, prefix: issuerPath + "/password/", slots: make(chan struct{}, maximumConcurrent)},
 		nil
+}
+
+// validSignupURL accepts no URL or one https URL with no user or fragment.
+func validSignupURL(value string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil &&
+		parsed.Fragment == "" && parsed.Opaque == ""
 }
 
 // issuerPathOf returns the path of an https issuer ("" at the root); an

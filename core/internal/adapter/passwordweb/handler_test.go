@@ -289,3 +289,24 @@ func knownLink(store *fakeStore, purpose, email string) string {
 		accountID: account}
 	return token
 }
+
+func TestRegisteredPageLinksToTheConsoleSignUp(t *testing.T) {
+	t.Parallel()
+	options := testOptions(t, newFakeStore())
+	options.SignupURL = "https://console.example.test/signup?connector=password"
+	handler, err := NewHandler(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := handler.registeredPage()
+	if len(content.Links) != 1 || content.Links[0].Href != options.SignupURL {
+		t.Fatalf("links = %+v", content.Links)
+	}
+	for _, bad := range []string{"http://console.example.test/signup", "https://user@console.example.test/",
+		"https://console.example.test/signup#x", "javascript:alert(1)"} {
+		options.SignupURL = bad
+		if _, err := NewHandler(options); err == nil {
+			t.Errorf("SignupURL %q accepted", bad)
+		}
+	}
+}

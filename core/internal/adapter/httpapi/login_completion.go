@@ -56,6 +56,9 @@ const (
 	LoginCompletionCommitUnknown
 	// LoginCompletionDeliveryFailed means a response may already have been partly delivered.
 	LoginCompletionDeliveryFailed
+	// LoginCompletionNoAccount means confirmed erasure of a sign-in whose
+	// identity has no Account; the browser is sent to choose.
+	LoginCompletionNoAccount
 )
 
 // String maps arbitrary observation values to one fixed bounded label set.
@@ -77,6 +80,8 @@ func (outcome LoginCompletionOutcome) String() string {
 		return "commit_unknown"
 	case LoginCompletionDeliveryFailed:
 		return "delivery_failed"
+	case LoginCompletionNoAccount:
+		return "no_account"
 	default:
 		return "unknown"
 	}
@@ -98,6 +103,9 @@ type LoginCompletionOptions struct {
 	StepUpSessions AccountSessionAuthenticator
 	ReturnRouteID  string
 	ReturnPath     string
+	// Intent reads the sign-up choice made at start; nil reads none, so an
+	// identity with no Account never gets one.
+	Intent         LoginIntentReader
 	Observer       LoginCompletionObserver
 	RequestTimeout time.Duration
 	MaxConcurrent  int
@@ -209,6 +217,8 @@ func (completion *LoginCompletion) Complete(response http.ResponseWriter, reques
 			command = sourced
 		}
 	}
+	_, intentCookieErr := request.Cookie(oidc.LoginIntentCookieName)
+	command = completion.withLoginIntent(request, command)
 	result, err := completion.options.Callback.CompleteBrowser(ctx, command)
 	if err != nil {
 		return safeCompletionError(err) // An error, including release failure, is never non-commit proof.
@@ -230,8 +240,16 @@ func (completion *LoginCompletion) Complete(response http.ResponseWriter, reques
 	if invitationCookieErr == nil {
 		cookies = append(cookies, expiredInvitationCookie())
 	}
+	if intentCookieErr == nil {
+		cookies = append(cookies, oidc.ExpiredLoginIntentCookie())
+	}
 	outcome = LoginCompletionNoGrant
-	if result.Issued().IsValid() {
+	if found, noAccount := result.NoAccount(); noAccount {
+		if body, err = noAccountBody(found); err != nil {
+			return ErrLoginCompletionUnavailable
+		}
+		status, outcome = http.StatusOK, LoginCompletionNoAccount
+	} else if result.Issued().IsValid() {
 		body, err = json.Marshal(struct {
 			ReturnPath string `json:"return_path"`
 		}{ReturnPath: completion.options.ReturnPath})

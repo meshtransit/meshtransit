@@ -116,7 +116,7 @@ func TestVerifyCreatesAccount(t *testing.T) {
 		t.Fatal("a refused form created an account")
 	}
 	response, body := b.post("/dex/password/verify", form("  Ann Lee ", goodPassword))
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Your account is ready") ||
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Your email is verified") ||
 		len(store.created) != 1 {
 		t.Fatalf("verify = %d %s", response.StatusCode, body)
 	}

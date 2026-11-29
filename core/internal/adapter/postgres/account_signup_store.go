@@ -13,11 +13,13 @@ import (
 	"meshtransit.net/core/internal/domain/workspace"
 )
 
-const signUpAccountSQL = `SELECT mesh_ops.sign_up_account_v1(
+// Schema 339: v2 creates an Account only when $27 (the person chose to sign
+// up) is set, and records $28–$30 (terms version, product mail, wording).
+const signUpAccountSQL = `SELECT mesh_ops.sign_up_account_v2(
  $1::UUID,$2::UUID,$3::UUID,$4::BIGINT,$5::BIGINT,$6::UUID,$7::BIGINT,$8::BYTEA,$9::TIMESTAMPTZ,
  $10::TEXT,$11::TEXT,$12::BYTEA,$13::TEXT,$14::BYTEA,$15::TEXT,
  $16::UUID,$17::UUID,$18::UUID,$19::UUID,$20::UUID,$21::UUID,$22::CIDR,
- $23::BYTEA,$24::INTEGER,$25::INTEGER,$26::UUID)::TEXT`
+ $23::BYTEA,$24::INTEGER,$25::INTEGER,$26::UUID,$27::BOOLEAN,$28::TEXT,$29::BOOLEAN,$30::TEXT)::TEXT`
 
 // SignupLimits bound self sign-up: per source network each day and per
 // deployment each hour. The entitlement's Workspace limit applies as well.
@@ -57,6 +59,9 @@ func accountSignupError(err error) error {
 	var pgError *pgconn.PgError
 	if errors.As(err, &pgError) {
 		switch pgError.Code {
+		case "MTS04":
+			// A subject deleted while signing in: still no Account unasked.
+			return oidcauth.ErrNoAccount
 		case "MTS01", "MTS02", "MTS03", "42501", "22023", "23505":
 			return oidcauth.ErrSignupRejected
 		}
@@ -69,6 +74,7 @@ func accountSignupError(err error) error {
 
 type accountSignupRecord struct {
 	Created     *bool  `json:"created"`
+	Known       *bool  `json:"known"`
 	PrincipalID string `json:"principal_id"`
 	AccountID   string `json:"account_id"`
 	WorkspaceID string `json:"workspace_id"`
@@ -78,7 +84,7 @@ type accountSignupRecord struct {
 // commits nothing when it has one.
 func (store *AccountSignupStore) SignUp(ctx context.Context, signup oidcauth.AccountSignup) (resultErr error) {
 	if ctx == nil || store == nil || store.database == nil || !signup.Lookup.IsValid() || !signup.Source.IsValid() ||
-		signup.DisplayName == "" {
+		signup.DisplayName == "" || !signup.Consent.IsValid() {
 		return oidcauth.ErrSignupRejected
 	}
 	var ids [8]publicid.ID
@@ -129,15 +135,24 @@ func (store *AccountSignupStore) SignUp(ctx context.Context, signup oidcauth.Acc
 		digests[0].Algorithm(), digests[0].KeyID().String(), active[:], previousID, previousBytes,
 		signup.DisplayName, workspaceID.String(), ids[1].String(), ids[2].String(), ids[3].String(),
 		ids[4].String(), ids[5].String(), prefix.String(), source[:], store.limits.SourcePerDay,
-		store.limits.DeploymentPerHour, changeID.String()).Scan(&encoded); err != nil {
+		store.limits.DeploymentPerHour, changeID.String(), signup.Create, nullableText(signup.Consent.TermsVersion),
+		signup.Consent.Marketing, signup.Consent.MarketingTextVersion).Scan(&encoded); err != nil {
 		return accountSignupError(err)
 	}
 	var record accountSignupRecord
-	if err := decodeIdentityCatalogJSON([]byte(encoded), &record); err != nil || record.Created == nil {
+	if err := decodeIdentityCatalogJSON([]byte(encoded), &record); err != nil || record.Created == nil ||
+		record.Known == nil || *record.Created && (*record.Known || !signup.Create) {
 		return oidcauth.ErrSignupUnavailable
 	}
 	if !*record.Created {
-		return nil // A known identity: nothing to commit.
+		switch {
+		case *record.Known:
+			return nil // A known identity: nothing to commit.
+		case signup.Create:
+			return oidcauth.ErrSignupUnavailable // v2 never answers this to a chosen sign-up.
+		default:
+			return oidcauth.ErrNoAccount // Nothing was written; rollback ends the transaction.
+		}
 	}
 	principal, principalErr := publicid.Parse(record.PrincipalID)
 	account, accountErr := publicid.Parse(record.AccountID)
@@ -151,14 +166,15 @@ func (store *AccountSignupStore) SignUp(ctx context.Context, signup oidcauth.Acc
 		version: 1, action: "account.signed_up", permission: "workspace.create", after: after,
 		actor: principal, deployment: route.DeploymentID().String(),
 		payload: struct {
-			WorkspaceID  string `json:"workspace_id"`
-			PrincipalID  string `json:"principal_id"`
-			AccountID    string `json:"account_id"`
-			IPv6Overlay  string `json:"ipv6_overlay"`
-			Transaction  string `json:"auth_transaction_id"`
-			Provisioning string `json:"provisioning"`
+			WorkspaceID  string         `json:"workspace_id"`
+			PrincipalID  string         `json:"principal_id"`
+			AccountID    string         `json:"account_id"`
+			IPv6Overlay  string         `json:"ipv6_overlay"`
+			Transaction  string         `json:"auth_transaction_id"`
+			Provisioning string         `json:"provisioning"`
+			Consent      consentPayload `json:"consent"`
 		}{workspaceID.String(), principal.String(), account.String(), prefix.String(),
-			snapshot.TransactionID().String(), "self_signup"},
+			snapshot.TransactionID().String(), "self_signup", newConsentPayload(signup.Consent)},
 		outboxClass: "account.signed_up",
 		outbox: struct {
 			WorkspaceID string `json:"workspace_id"`
@@ -173,4 +189,17 @@ func (store *AccountSignupStore) SignUp(ctx context.Context, signup oidcauth.Acc
 		return errors.Join(oidcauth.ErrSignupUnavailable, err)
 	}
 	return nil
+}
+
+// consentPayload is the evidence of what a new Account agreed to: the audit
+// stream keeps its history, mesh.account_consent only the current state.
+type consentPayload struct {
+	TermsVersion         string `json:"terms_version,omitempty"`
+	Marketing            bool   `json:"marketing_opt_in"`
+	MarketingTextVersion string `json:"marketing_text_version"`
+}
+
+func newConsentPayload(consent oidcauth.SignupConsent) consentPayload {
+	return consentPayload{TermsVersion: consent.TermsVersion, Marketing: consent.Marketing,
+		MarketingTextVersion: consent.MarketingTextVersion}
 }

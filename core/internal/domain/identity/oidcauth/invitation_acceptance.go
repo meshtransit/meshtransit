@@ -42,6 +42,8 @@ type InvitationAcceptance struct {
 	// Email is the address the provider marked verified for this sign-in.
 	// The invitation is accepted only when it equals the invited address.
 	Email string
+	// Consent is recorded when the invitation creates the Account.
+	Consent SignupConsent
 }
 
 // InvitationAcceptor makes the signed-in identity a member through the
@@ -52,8 +54,8 @@ type InvitationAcceptor interface {
 
 // acceptInvitation runs between the exchange and subject resolution.
 func (service *CallbackService) acceptInvitation(ctx context.Context, exchange ExchangeResult,
-	proof InvitationProof) error {
-	err := service.tryInvitation(ctx, exchange, proof)
+	proof InvitationProof, intent LoginIntent) error {
+	err := service.tryInvitation(ctx, exchange, proof, intent)
 	if errors.Is(err, ErrInvitationRejected) {
 		refusal := invitationRefusal(err)
 		if service.invitationObserver != nil {
@@ -72,7 +74,7 @@ func (service *CallbackService) acceptInvitation(ctx context.Context, exchange E
 }
 
 func (service *CallbackService) tryInvitation(ctx context.Context, exchange ExchangeResult,
-	proof InvitationProof) error {
+	proof InvitationProof, intent LoginIntent) error {
 	if service.invitations == nil || service.subjectKeys == nil {
 		return RefuseInvitation(InvitationRefusalInvalid)
 	}
@@ -90,7 +92,8 @@ func (service *CallbackService) tryInvitation(ctx context.Context, exchange Exch
 	if email == "" {
 		return RefuseInvitation(InvitationRefusalNoVerifiedEmail)
 	}
-	acceptance := InvitationAcceptance{Lookup: lookup, Proof: proof, Email: email}
+	acceptance := InvitationAcceptance{Lookup: lookup, Proof: proof, Email: email,
+		Consent: consentFor(service.termsVersion, intent)}
 	if err := service.invitations.AcceptInvitation(ctx, acceptance); err != nil {
 		if errors.Is(err, ErrInvitationRejected) {
 			return err

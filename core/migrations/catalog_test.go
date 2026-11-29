@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 338 {
-		t.Fatalf("len(Catalog()) = %d, want 338", len(catalog))
+	if len(catalog) != 339 {
+		t.Fatalf("len(Catalog()) = %d, want 339", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 338 {
-		t.Fatalf("LatestVersion() = %d, want 338", LatestVersion())
+	if LatestVersion() != 339 {
+		t.Fatalf("LatestVersion() = %d, want 339", LatestVersion())
 	}
 }
 
@@ -9899,6 +9899,34 @@ func TestIdentityCredentialChangesMigration(t *testing.T) {
 		"session_generation = account.session_generation + 1"} {
 		if strings.Contains(migration.SQL, forbidden) {
 			t.Errorf("migration 338 contains %q", forbidden)
+		}
+	}
+}
+
+func TestAccountConsentSignupIntentMigration(t *testing.T) {
+	t.Parallel()
+	migration := Catalog()[338]
+	if migration.Version != 339 {
+		t.Fatalf("migration 339 = %d", migration.Version)
+	}
+	for _, required := range []string{
+		"CREATE TABLE mesh.account_consent",
+		"ALTER TABLE mesh.account_consent FORCE ROW LEVEL SECURITY;",
+		"IF v_matched = 0 AND NOT p_create THEN",
+		"pg_catalog.jsonb_build_object('created', FALSE, 'known', FALSE)",
+		"v_result := mesh_ops.sign_up_account_v1(",
+		"v_result := mesh_ops.accept_workspace_invitation_v2(",
+		"provider.public_id = p_provider_public_id",
+		") TO mesh_api_rights;",
+	} {
+		if !strings.Contains(migration.SQL, required) {
+			t.Errorf("migration 339 missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"LOCK TABLE", "TO mesh_runtime", "GRANT ALL", "TO mesh_control_rights",
+		"TO mesh_worker", "record_account_consent_internal_v1(UUID, TEXT, BOOLEAN, TEXT, TEXT) TO"} {
+		if strings.Contains(migration.SQL, forbidden) {
+			t.Errorf("migration 339 contains %q", forbidden)
 		}
 	}
 }

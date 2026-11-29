@@ -29,8 +29,11 @@ type privateIdentityOptions struct {
 	Route oidcauth.Route
 	// OtherRoutes are the broker's other connectors (schema 337), each its
 	// own login; RouteOptions lists every connector, the default first.
-	OtherRoutes        []oidcauth.Route
-	RouteOptions       []httpapi.LoginRouteOption
+	OtherRoutes  []oidcauth.Route
+	RouteOptions []httpapi.LoginRouteOption
+	// Signup is what login/options says about sign-up and the terms version
+	// a new Account records (schema 339).
+	Signup             httpapi.LoginSignupTerms
 	Origin, ReturnPath string
 	Start              oidcauth.StartOptions
 	Callback           oidcauth.CallbackOptions
@@ -221,7 +224,7 @@ func composePrivateIdentity(
 		Observer: callbackMetrics, SubjectObserver: subjectMetrics, IssueObserver: issueMetrics,
 		Invitations: ports.InvitationAcceptor, Signups: ports.AccountSignups,
 		Emails: ports.AccountEmails, EmailObserver: callbackMetrics, InvitationObserver: callbackMetrics,
-		Logger: ports.Logger,
+		Logger: ports.Logger, TermsVersion: options.Signup.TermsVersion,
 	})
 	if err != nil {
 		return nil, errInvalidPrivateIdentityComposition
@@ -367,6 +370,9 @@ func composePrivateIdentity(
 		dispatcher, err = dispatcher.WithLoginOptions(options.RouteOptions)
 	}
 	if err != nil {
+		return nil, errInvalidPrivateIdentityComposition
+	}
+	if dispatcher, err = dispatcher.WithSignupTerms(options.Signup); err != nil {
 		return nil, errInvalidPrivateIdentityComposition
 	}
 	loginDocument, err := openapi.LoginDocument(openapi.ManagementProfileConsoleCookiePrivateV1, dispatcher.CallbackPath())

@@ -277,3 +277,35 @@ for (const expectedPath of ["//evil.example.test", "/auth", "/x/../console", "/c
     assert.equal(instance.restart.hidden, false);
   });
 }
+
+test("an identity with no Account goes to the Console choice page with its details in the fragment", async () => {
+  const body = '{"outcome":"no_account","connector":"google","email":"new.person+mesh@example.test","signup_open":true}';
+  const instance = harness([{ text: prepared }, { text: body }]);
+  await instance.settle();
+  assert.deepEqual(instance.navigation,
+    ["/signin/no-account#connector=google&email=new.person%2Bmesh%40example.test&signup=1"]);
+  assertSettled(instance);
+});
+
+test("a closed sign-up without connector or address still reaches the choice page", async () => {
+  const instance = harness([{ text: prepared }, { text: '{"outcome":"no_account","signup_open":false}' }]);
+  await instance.settle();
+  assert.deepEqual(instance.navigation, ["/signin/no-account#signup=0"]);
+  assertSettled(instance);
+});
+
+for (const [name, text] of [
+  ["extra field", '{"outcome":"no_account","signup_open":true,"token":"private"}'],
+  ["markup in address", '{"outcome":"no_account","email":"<b>@example.test","signup_open":true}'],
+  ["string flag", '{"outcome":"no_account","signup_open":"true"}'],
+  ["reordered", '{"signup_open":true,"outcome":"no_account"}'],
+  ["unknown outcome", '{"outcome":"created","signup_open":true}'],
+  ["path in connector", '{"outcome":"no_account","connector":"../admin","signup_open":true}'],
+]) {
+  test(`no-account body ${name} is refused`, async () => {
+    const instance = harness([{ text: prepared }, { text }]);
+    await instance.settle();
+    assert.equal(instance.calls.length, 2);
+    assertFailed(instance);
+  });
+}

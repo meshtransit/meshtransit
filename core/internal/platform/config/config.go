@@ -135,6 +135,9 @@ type Config struct {
 	// Signup enables self sign-up; it is accepted on api and all roles with
 	// the private login.
 	Signup *SignupConfig
+	// TermsVersion is the terms of service a new Account accepts
+	// (MESHTRANSIT_TERMS_VERSION); empty records none.
+	TermsVersion string
 	// CredentialEvents receives the identity broker's credential changes;
 	// it is accepted on api and all roles with the private login.
 	CredentialEvents *CredentialEventsConfig
@@ -461,6 +464,10 @@ func Load(lookup LookupFunc) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	termsVersion, err := loadTermsVersion(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	if signupConfig != nil && (role != app.RoleAll && role != app.RoleAPI || privateLoginFile == nil) {
 		return Config{}, settingError(envSignupEnabled)
 	}
@@ -529,6 +536,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		Mail:                        mailConfig,
 		CredentialEvents:            credentialEventsConfig,
 		Signup:                      signupConfig,
+		TermsVersion:                termsVersion,
 		Interchange:                 interchangeConfig,
 		Identity:                    identityConfig,
 		DeploymentEntitlement:       deploymentEntitlementConfig,

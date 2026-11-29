@@ -284,3 +284,43 @@ func TestSingleRouteDispatcherAcceptsItsOwnConnector(t *testing.T) {
 		t.Fatal("options naming another connector accepted")
 	}
 }
+
+func TestLoginOptionsPublishSignupTerms(t *testing.T) {
+	t.Parallel()
+	routed, _ := routedDispatcherTestGraph(t)
+	read := func(dispatcher *LoginDispatcher) map[string]any {
+		t.Helper()
+		response := newLoginHTTPRecorder()
+		request := dispatcherTestInitiationRequest(t.Context(), LoginOptionsPath)
+		request.Method = http.MethodGet
+		if err := dispatcher.Handle(response, request); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("options: %v, %d", err, response.Code)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	if body := read(routed); body["terms_version"] != nil || body["signup_open"] != nil {
+		t.Fatalf("no terms set, body = %v", body)
+	}
+	open, err := routed.WithSignupTerms(LoginSignupTerms{TermsVersion: "2026-11", Open: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := read(open); body["terms_version"] != "2026-11" || body["signup_open"] != true ||
+		len(body["connectors"].([]any)) != 2 {
+		t.Fatalf("open body = %v", body)
+	}
+	closed, err := routed.WithSignupTerms(LoginSignupTerms{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := read(closed); body["terms_version"] != nil || body["signup_open"] != false {
+		t.Fatalf("closed body = %v", body)
+	}
+	if _, err := routed.WithSignupTerms(LoginSignupTerms{TermsVersion: "not a version"}); err == nil {
+		t.Fatal("a malformed terms version was accepted")
+	}
+}

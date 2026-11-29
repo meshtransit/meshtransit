@@ -69,6 +69,7 @@ func assertPostgreSQLAccountEmail(ctx context.Context, t *testing.T, admin *pgx.
 	}
 	if err := signups.SignUp(ctx, oidcauth.AccountSignup{
 		Lookup: lookup("e92", ""), Source: oidcauth.NewSignupSource([32]byte{0x91}), DisplayName: "Email Person",
+		Create: true, Consent: oidcauth.SignupConsent{MarketingTextVersion: oidcauth.MarketingTextVersion},
 	}); err != nil {
 		t.Fatalf("sign up: %v", err)
 	}
@@ -164,6 +165,7 @@ func assertConcurrentFirstEmail(ctx context.Context, t *testing.T, authStore *po
 	}
 	if err := signups.SignUp(ctx, oidcauth.AccountSignup{
 		Lookup: lookup("e96"), Source: oidcauth.NewSignupSource([32]byte{0x92}), DisplayName: "Racing Person",
+		Create: true, Consent: oidcauth.SignupConsent{MarketingTextVersion: oidcauth.MarketingTextVersion},
 	}); err != nil {
 		t.Fatalf("sign up: %v", err)
 	}

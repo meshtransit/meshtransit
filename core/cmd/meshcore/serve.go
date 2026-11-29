@@ -499,7 +499,8 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 			privateProfile,
 			privateIdentityFactoryDependencies{
 				Runtime: storagePools.runtime, Redis: redisClient, Logger: logger,
-				Mailer: mailer, Signup: processConfig.Signup, Interchange: processConfig.Interchange, FlowLog: processConfig.FlowLog,
+				Mailer: mailer, Signup: processConfig.Signup, TermsVersion: processConfig.TermsVersion,
+				Interchange: processConfig.Interchange, FlowLog: processConfig.FlowLog,
 				DNSSuffix: processConfig.DNSSuffix, EnrollmentKeys: enrollmentKeys,
 				APIKeyManagement:   apiKeyManagement,
 				ServerTiming:       processConfig.ServerTiming,

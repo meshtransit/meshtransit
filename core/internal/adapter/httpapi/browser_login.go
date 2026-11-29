@@ -146,7 +146,7 @@ func NewBrowserLogin(options BrowserLoginOptions) (*BrowserLogin, error) {
 	completion, err := NewLoginCompletion(LoginCompletionOptions{
 		Admission: gate, Callback: options.Callback,
 		StepUp: options.StepUp, StepUpSessions: options.StepUpSessions,
-		ReturnRouteID: options.Route.ReturnRouteID(), ReturnPath: options.ReturnPath,
+		ReturnRouteID: options.Route.ReturnRouteID(), ReturnPath: options.ReturnPath, Intent: initiation,
 		Observer: completionMetrics, RequestTimeout: options.CompletionTimeout, MaxConcurrent: options.MaxConcurrent,
 	})
 	if err != nil {

@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	credentialPrincipalID = "01890f00-0000-7000-8000-000000009271"
-	credentialAccountID   = "01890f00-0000-7000-8000-000000009272"
-	credentialIssuer      = "https://id.integration.test/password"
+	changedPrincipalID = "01890f00-0000-7000-8000-000000009271"
+	changedAccountID   = "01890f00-0000-7000-8000-000000009272"
+	changedIssuer      = "https://id.integration.test/password"
 )
 
 var credentialSessionIDs = [3]string{
@@ -64,7 +64,7 @@ func assertPostgreSQLCredentialChange(ctx context.Context, t *testing.T, admin *
 	}
 	now := time.Now().UTC()
 	change := func(id string, at time.Time) credentialchange.Change {
-		return credentialchange.Change{DeploymentID: deploymentID, ProviderID: providerID, Issuer: credentialIssuer,
+		return credentialchange.Change{DeploymentID: deploymentID, ProviderID: providerID, Issuer: changedIssuer,
 			Event: credentialchange.Event{ID: id, Connector: "password", UserID: "1c7a9e2b-3d4f-4a5b-8c6d-7e8f9a0b1c2d",
 				Kind: credentialchange.PasswordReset, ChangedAt: at},
 			Digests: []oidcauth.SubjectDigest{digest}}
@@ -100,7 +100,7 @@ WHERE account.id = 9272 AND session.public_id = $1::UUID AND session.state = 'ap
 	}
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM mesh_audit.audit_event
 WHERE target_kind = 'account' AND target_public_id = $1::UUID AND action = 'account.credentials_changed'`,
-		credentialAccountID).Scan(&events); err != nil || events != 1 {
+		changedAccountID).Scan(&events); err != nil || events != 1 {
 		t.Fatalf("%d credential change events, %v", events, err)
 	}
 	if again, err := store.Apply(ctx, change("0b6f3c2e-5d1a-4c3e-9f2a-1d2e3f4a5b61", now),
@@ -159,15 +159,15 @@ func seedCredentialChangePerson(ctx context.Context, t *testing.T, admin *pgx.Co
 	statements := []string{
 		`CREATE TEMP TABLE credential_provider ON COMMIT DROP AS SELECT * FROM mesh.identity_provider WHERE id = 601`,
 		`UPDATE credential_provider SET id = 9602, public_id = '01890f00-0000-7000-8000-000000009602',
-    issuer = '` + credentialIssuer + `', issuer_digest = pg_catalog.sha256(pg_catalog.convert_to('` +
-			credentialIssuer + `', 'UTF8')), connector_id = 'password', connector_kind = 'password',
+    issuer = '` + changedIssuer + `', issuer_digest = pg_catalog.sha256(pg_catalog.convert_to('` +
+			changedIssuer + `', 'UTF8')), connector_id = 'password', connector_kind = 'password',
     upstream_digest = pg_catalog.decode(pg_catalog.repeat('e5', 32), 'hex')`,
 		`INSERT INTO mesh.identity_provider OVERRIDING SYSTEM VALUE SELECT * FROM credential_provider`,
 		`INSERT INTO mesh.principal (id, public_id, deployment_id, kind, state) OVERRIDING SYSTEM VALUE
-VALUES (9271, '` + credentialPrincipalID + `', 1, 'account', 'active')`,
+VALUES (9271, '` + changedPrincipalID + `', 1, 'account', 'active')`,
 		`INSERT INTO mesh.account (id, public_id, deployment_id, principal_id, display_name, session_generation,
     recovery_state) OVERRIDING SYSTEM VALUE
-VALUES (9272, '` + credentialAccountID + `', 1, 9271, 'Credential Person', 1, 'verified')`,
+VALUES (9272, '` + changedAccountID + `', 1, 9271, 'Credential Person', 1, 'verified')`,
 		`INSERT INTO mesh.identity_subject (id, public_id, deployment_id, identity_provider_id, principal_id,
     subject_digest_algorithm, subject_digest_key_id, subject_digest, claims_revision, last_seen_at, state)
 OVERRIDING SYSTEM VALUE VALUES (9273, '01890f00-0000-7000-8000-000000009273', 1, 9602, 9271, 'hmac-sha256-v1',

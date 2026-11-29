@@ -53,6 +53,9 @@ type CallbackDependencies struct {
 	// Logger receives refused invitation links (the reason only); nil logs
 	// nothing.
 	Logger *slog.Logger
+	// TermsVersion is the version of the terms the sign-up pages publish;
+	// empty records no terms acceptance (schema 339).
+	TermsVersion string
 }
 
 // CallbackService owns bounded synchronous composition, not public admission.
@@ -79,6 +82,7 @@ type CallbackService struct {
 	// emailTimeout bounds the email step; zero means accountEmailTimeout.
 	emailTimeout time.Duration
 	subjectKeys  *SubjectKeyring
+	termsVersion string
 }
 
 // NewCallbackService validates all dependencies before effects. No service
@@ -91,7 +95,8 @@ func NewCallbackService(options CallbackOptions, deps CallbackDependencies) (*Ca
 	}
 	validCapacity := options.MaxConcurrent >= 1 && options.MaxConcurrent <= 128
 	validFailureWindow := options.FailureTimeout > 0 && options.FailureTimeout <= 5*time.Second
-	if !validCapacity || !validFailureWindow || !validIssueOptions(issueOptions) {
+	validTerms := deps.TermsVersion == "" || ValidConsentVersion(deps.TermsVersion)
+	if !validCapacity || !validFailureWindow || !validTerms || !validIssueOptions(issueOptions) {
 		return nil, ErrInvalidCallback
 	}
 	for _, dependency := range []any{
@@ -156,7 +161,7 @@ func NewCallbackService(options CallbackOptions, deps CallbackDependencies) (*Ca
 		invitations: deps.Invitations, signups: deps.Signups, subjectKeys: deps.SubjectKeys,
 		emails: nilAccountEmailStore(deps.Emails), emailObserver: nilAccountEmailObserver(deps.EmailObserver),
 		invitationObserver: nilInvitationObserver(deps.InvitationObserver),
-		logger:             callbackLogger(deps.Logger),
+		logger:             callbackLogger(deps.Logger), termsVersion: deps.TermsVersion,
 	}, nil
 }
 

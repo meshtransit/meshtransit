@@ -152,6 +152,7 @@ func passwordPageOptions(identity config.IdentityConfig, connector *config.Ident
 		ActivePepper: connector.ActivePepper,
 		Policy:       password.Policy{MinimumLength: connector.MinimumLength, Breached: commonListOnly{}},
 		Registration: connector.Registration, Now: time.Now, Logger: logger,
+		SignupURL: consoleSignupURL(identity.Clients, connector.ID),
 	}
 	if connector.Turnstile != nil {
 		verifier, err := passwordTurnstile(identity.Issuer, connector.Turnstile)
@@ -305,3 +306,19 @@ func (codes passwordCodes) ConsumeLoginCode(ctx context.Context, code dexbroker.
 type commonListOnly struct{}
 
 func (commonListOnly) Contains([]byte) bool { return false }
+
+// consoleSignupURL is the Console sign-up page for this connector: the
+// origin of Core's own client redirect URI (the Console edge serves both),
+// or empty when there is not exactly one https client.
+func consoleSignupURL(clients []config.IdentityClientConfig, connectorID string) string {
+	if len(clients) != 1 {
+		return ""
+	}
+	redirect, err := url.Parse(clients[0].RedirectURI)
+	if err != nil || redirect.Scheme != "https" || redirect.Host == "" {
+		return ""
+	}
+	signup := url.URL{Scheme: "https", Host: redirect.Host, Path: "/signup"}
+	signup.RawQuery = url.Values{"connector": {connectorID}}.Encode()
+	return signup.String()
+}

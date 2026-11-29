@@ -1,12 +1,31 @@
 package config
 
-import "strconv"
+import (
+	"strconv"
+
+	"meshtransit.net/core/internal/domain/identity/oidcauth"
+)
 
 const (
 	envSignupEnabled          = "MESHTRANSIT_SELF_SIGNUP_ENABLED"
 	envSignupSourceDailyLimit = "MESHTRANSIT_SELF_SIGNUP_SOURCE_DAILY_LIMIT"
 	envSignupHourlyLimit      = "MESHTRANSIT_SELF_SIGNUP_HOURLY_LIMIT"
+	// envTermsVersion names the terms of service a new Account accepts
+	// (schema 339); unset records no terms acceptance.
+	envTermsVersion = "MESHTRANSIT_TERMS_VERSION"
 )
+
+// loadTermsVersion reads MESHTRANSIT_TERMS_VERSION; empty when unset.
+func loadTermsVersion(lookup LookupFunc) (string, error) {
+	value, present := lookup(envTermsVersion)
+	if !present {
+		return "", nil
+	}
+	if !oidcauth.ValidConsentVersion(value) {
+		return "", settingError(envTermsVersion)
+	}
+	return value, nil
+}
 
 // Default self sign-up limits: per source network each day, and per
 // deployment each hour.

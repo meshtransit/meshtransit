@@ -127,6 +127,11 @@ func TestLoginDocumentDescribesExactPrivateMethodsAndIntent(t *testing.T) {
 				// Schema 337: the optional connector selector.
 				want = append(want, map[string]any{"$ref": "#/components/parameters/LoginConnector"})
 			}
+			if test.id == "startBrowserLogin" {
+				// Schema 339: the sign-in or sign-up choice, start only.
+				want = append(want, map[string]any{"$ref": "#/components/parameters/LoginIntent"},
+					map[string]any{"$ref": "#/components/parameters/LoginMarketing"})
+			}
 			if !reflect.DeepEqual(parameters, want) {
 				t.Fatal("POST omits exact Origin/channel intent")
 			}

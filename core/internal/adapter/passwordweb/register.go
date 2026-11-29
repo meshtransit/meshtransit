@@ -150,8 +150,7 @@ func (handler *Handler) completeRegistration(response http.ResponseWriter, reque
 	case err != nil:
 		handler.unavailable(response, "verify", err)
 	default:
-		handler.render(response, http.StatusOK, pageMessage("Your account is ready",
-			"Go back to MeshTransit and choose Email to sign in."))
+		handler.render(response, http.StatusOK, handler.registeredPage())
 	}
 }
 
@@ -169,4 +168,18 @@ func (handler *Handler) hash(request *http.Request, secret []byte, accountID str
 	defer handler.release()
 	encoded, err := password.Hash(secret, handler.options.Peppers[handler.options.ActivePepper], accountID)
 	return encoded, err == nil
+}
+
+// registeredPage ends a verified registration: the email and password are
+// set, and the MeshTransit account is created on the Console's sign-up page,
+// where the person accepts the terms (schema 339).
+func (handler *Handler) registeredPage() page {
+	if handler.options.SignupURL == "" {
+		return pageMessage("Your email is verified",
+			"Go back to MeshTransit and continue with Email.")
+	}
+	content := pageMessage("Your email is verified",
+		"One step left: finish creating your MeshTransit account with this email and password.")
+	content.Links = []link{{Href: handler.options.SignupURL, Text: "Finish creating your account"}}
+	return content
 }
