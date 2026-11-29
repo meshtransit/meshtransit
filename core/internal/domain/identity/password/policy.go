@@ -34,10 +34,16 @@ type Policy struct {
 	Breached      Breached
 }
 
+// Valid reports whether the policy can check passwords: a minimum length
+// from FloorMinimumLength to 64 and a breached list.
+func (policy Policy) Valid() bool {
+	return policy.MinimumLength >= FloorMinimumLength && policy.MinimumLength <= 64 && policy.Breached != nil
+}
+
 // Check refuses a password that is too short or long, common or exposed, or
 // built from the person's email or name.
 func (policy Policy) Check(password []byte, email Email, displayName string) error {
-	if policy.MinimumLength < FloorMinimumLength || policy.MinimumLength > 64 || policy.Breached == nil {
+	if !policy.Valid() {
 		return ErrBadPolicy
 	}
 	if !utf8.Valid(password) {

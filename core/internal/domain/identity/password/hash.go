@@ -74,8 +74,14 @@ func (pepper *Pepper) safeID() string {
 }
 
 // prepare normalises a password (NFKC, NIST 800-63B), so the same password
-// typed on any system gives the same bytes.
-func prepare(password []byte) []byte { return norm.NFKC.Bytes(password) }
+// typed on any system gives the same bytes. It returns a new slice the
+// caller clears when done: norm's Bytes hands back its input when it is
+// already normal, which would wipe the caller's password. The capacity
+// covers most expansions; a longer one regrows and leaves an uncleared
+// partial copy (best-effort clearing only).
+func prepare(password []byte) []byte {
+	return norm.NFKC.Append(make([]byte, 0, 2*len(password)), password...)
+}
 
 func (pepper *Pepper) mix(password []byte) []byte {
 	prepared := prepare(password)

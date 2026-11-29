@@ -181,7 +181,24 @@ func newOIDCOutboundHTTPClients(
 		owned.clients[connector.id] = client
 		owned.transports = append(owned.transports, transport)
 	}
+	if err := owned.addPasswordBackend(configuration.password); err != nil {
+		owned.close()
+		return nil, err
+	}
 	return owned, nil
+}
+
+// addPasswordBackend gives the password connector, if any, the client that
+// carries its backend.
+func (owned *outboundHTTPClients) addPasswordBackend(password *componentPasswordConnector) error {
+	if password == nil {
+		return nil
+	}
+	if _, exists := owned.clients[password.id]; exists || password.codes == nil {
+		return errOutboundHTTPPolicy
+	}
+	owned.clients[password.id] = newPasswordBackendClient(*password)
+	return nil
 }
 
 // outboundConnectorPolicy is what a connector adds to the outbound rules:

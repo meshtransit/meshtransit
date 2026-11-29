@@ -33,6 +33,9 @@ CREATE TABLE meshpass.email_token (
     email_normalized TEXT NOT NULL,
     account_id UUID REFERENCES meshpass.account (id) ON DELETE CASCADE,
     invitation_digest BYTEA CHECK (invitation_digest IS NULL OR pg_catalog.octet_length(invitation_digest) = 32),
+    -- The keyed digest of the recipient, so the notice a reset queues can be
+    -- dropped with the account's other mail.
+    recipient_digest BYTEA NOT NULL CHECK (pg_catalog.octet_length(recipient_digest) = 32),
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
@@ -128,7 +131,8 @@ $function$;
 -- request_registration_v1 does the same work for a new and a known email:
 -- one token and one queued mail (a register link, or for a known email a
 -- reset link in an "already registered" mail), unless the recipient's cap
--- is reached. It returns nothing either way.
+-- is reached. A reset link lives 30 minutes, as one from "forgot" does,
+-- whatever lifetime the register link has. It returns nothing either way.
 CREATE FUNCTION meshpass.request_registration_v1(p_email TEXT, p_email_normalized TEXT, p_token_hash BYTEA,
     p_invitation_digest BYTEA, p_expires_at TIMESTAMPTZ, p_now TIMESTAMPTZ, p_recipient_digest BYTEA,
     p_payload_enc BYTEA, p_hour_key BYTEA, p_hour_start TIMESTAMPTZ, p_hour_cap INTEGER, p_day_key BYTEA,
@@ -138,21 +142,24 @@ AS $function$
 DECLARE
     v_account UUID;
     v_recipient TEXT;
+    v_expires_at TIMESTAMPTZ;
 BEGIN
     IF NOT meshpass.mail_cap_v1(p_hour_key, p_hour_start, p_hour_cap, p_day_key, p_day_start, p_day_cap) THEN
         RETURN;
     END IF;
     -- A known email is written to as the account stores it.
     SELECT id, email INTO v_account, v_recipient FROM meshpass.account WHERE email_normalized = p_email_normalized;
+    v_expires_at := CASE WHEN v_account IS NULL THEN p_expires_at
+        ELSE LEAST(p_expires_at, p_now + INTERVAL '30 minutes') END;
     INSERT INTO meshpass.email_token (token_hash, purpose, email, email_normalized, account_id, invitation_digest,
-        expires_at, created_at)
+        recipient_digest, expires_at, created_at)
     VALUES (p_token_hash, CASE WHEN v_account IS NULL THEN 'register' ELSE 'reset' END, p_email,
-        p_email_normalized, v_account, p_invitation_digest, p_expires_at, p_now);
+        p_email_normalized, v_account, p_invitation_digest, p_recipient_digest, v_expires_at, p_now);
     INSERT INTO meshpass.mail_outbox (recipient, recipient_digest, template, payload_enc, created_at, expires_at,
         next_attempt_at)
     VALUES (COALESCE(v_recipient, p_email), p_recipient_digest,
         CASE WHEN v_account IS NULL THEN 'register' ELSE 'already_registered' END,
-        p_payload_enc, p_now, p_expires_at, p_now);
+        p_payload_enc, p_now, v_expires_at, p_now);
 END;
 $function$;
 
@@ -196,6 +203,19 @@ BEGIN
 END;
 $function$;
 
+-- read_email_token_v1 returns the address of a link that can still be used
+-- (a reset link only while its account is active), or no row. The pages
+-- check a link this way before any password hash runs.
+CREATE FUNCTION meshpass.read_email_token_v1(p_token_hash BYTEA, p_purpose TEXT, p_now TIMESTAMPTZ)
+RETURNS TABLE (email TEXT, email_normalized TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
+AS $function$
+    SELECT t.email, t.email_normalized
+    FROM meshpass.email_token AS t LEFT JOIN meshpass.account AS a ON a.id = t.account_id
+    WHERE t.token_hash = p_token_hash AND t.purpose = p_purpose AND t.used_at IS NULL AND t.expires_at > p_now
+      AND (t.purpose = 'register' OR a.state = 'active');
+$function$;
+
 -- read_password_login_v1 returns what a password check needs, or no row.
 CREATE FUNCTION meshpass.read_password_login_v1(p_email_normalized TEXT)
 RETURNS TABLE (id UUID, password_hash TEXT, pepper_key_id TEXT, state TEXT, totp_enabled BOOLEAN)
@@ -205,7 +225,7 @@ AS $function$
     FROM meshpass.account AS a WHERE a.email_normalized = p_email_normalized;
 $function$;
 
--- throttle_hit_v1 counts one failure and returns the count in the window.
+-- throttle_hit_v1 counts one attempt and returns the count in the window.
 CREATE FUNCTION meshpass.throttle_hit_v1(p_key BYTEA, p_window_start TIMESTAMPTZ)
 RETURNS INTEGER LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
@@ -214,11 +234,20 @@ AS $function$
     RETURNING t.n;
 $function$;
 
--- throttle_read_v1 returns the failures counted in the window.
-CREATE FUNCTION meshpass.throttle_read_v1(p_key BYTEA, p_window_start TIMESTAMPTZ)
-RETURNS INTEGER LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
+-- throttle_clear_v1 drops every window of one key (a password reset proves
+-- the mailbox, so it lifts the sign-in limit of that email).
+CREATE FUNCTION meshpass.throttle_clear_v1(p_key BYTEA)
+RETURNS VOID LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
-    SELECT COALESCE((SELECT n FROM meshpass.throttle WHERE key_digest = p_key AND window_start = p_window_start), 0);
+    DELETE FROM meshpass.throttle WHERE key_digest = p_key;
+$function$;
+
+-- throttle_forgive_v1 takes back one counted attempt (a sign-in that
+-- succeeded), never below zero.
+CREATE FUNCTION meshpass.throttle_forgive_v1(p_key BYTEA, p_window_start TIMESTAMPTZ)
+RETURNS VOID LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
+AS $function$
+    UPDATE meshpass.throttle SET n = n - 1 WHERE key_digest = p_key AND window_start = p_window_start AND n > 0;
 $function$;
 
 -- issue_login_code_v1 stores the one-time code handed to the Dex callback.
@@ -263,6 +292,8 @@ $function$;
 
 -- request_reset_v1 queues a reset link for an account that exists and is
 -- within its cap; it does nothing otherwise and returns nothing either way.
+-- The cap is counted first, for every address: both answers then write and
+-- commit, so their timing does not tell whether the email has an account.
 CREATE FUNCTION meshpass.request_reset_v1(p_email_normalized TEXT, p_token_hash BYTEA, p_expires_at TIMESTAMPTZ,
     p_now TIMESTAMPTZ, p_recipient_digest BYTEA, p_payload_enc BYTEA, p_hour_key BYTEA,
     p_hour_start TIMESTAMPTZ, p_hour_cap INTEGER, p_day_key BYTEA, p_day_start TIMESTAMPTZ, p_day_cap INTEGER)
@@ -272,15 +303,17 @@ DECLARE
     v_account UUID;
     v_email TEXT;
 BEGIN
-    SELECT id, email INTO v_account, v_email FROM meshpass.account
-    WHERE email_normalized = p_email_normalized AND state = 'active';
-    IF v_account IS NULL OR NOT meshpass.mail_cap_v1(p_hour_key, p_hour_start, p_hour_cap, p_day_key,
-        p_day_start, p_day_cap) THEN
+    IF NOT meshpass.mail_cap_v1(p_hour_key, p_hour_start, p_hour_cap, p_day_key, p_day_start, p_day_cap) THEN
         RETURN;
     END IF;
-    INSERT INTO meshpass.email_token (token_hash, purpose, email, email_normalized, account_id, expires_at,
-        created_at)
-    VALUES (p_token_hash, 'reset', v_email, p_email_normalized, v_account, p_expires_at, p_now);
+    SELECT id, email INTO v_account, v_email FROM meshpass.account
+    WHERE email_normalized = p_email_normalized AND state = 'active';
+    IF v_account IS NULL THEN
+        RETURN;
+    END IF;
+    INSERT INTO meshpass.email_token (token_hash, purpose, email, email_normalized, account_id,
+        recipient_digest, expires_at, created_at)
+    VALUES (p_token_hash, 'reset', v_email, p_email_normalized, v_account, p_recipient_digest, p_expires_at, p_now);
     INSERT INTO meshpass.mail_outbox (recipient, recipient_digest, template, payload_enc, created_at, expires_at,
         next_attempt_at)
     VALUES (v_email, p_recipient_digest, 'reset', p_payload_enc, p_now, p_expires_at, p_now);
@@ -289,15 +322,17 @@ $function$;
 
 -- complete_reset_v1 spends a reset token of an active account once, sets
 -- the new password, retires the account's other reset links, records the
--- credential change for Core and queues a notice (MTP01: no usable token).
+-- credential change for Core and queues a notice to the account's address,
+-- keyed by the link's recipient digest (MTP01: no usable token).
 CREATE FUNCTION meshpass.complete_reset_v1(p_token_hash BYTEA, p_now TIMESTAMPTZ, p_password_hash TEXT,
-    p_pepper_key_id TEXT, p_recipient_digest BYTEA, p_notice_expires_at TIMESTAMPTZ)
+    p_pepper_key_id TEXT, p_notice_expires_at TIMESTAMPTZ)
 RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
 DECLARE
     v_account UUID;
     v_email TEXT;
     v_spent BYTEA;
+    v_recipient_digest BYTEA;
 BEGIN
     -- The account first, then its tokens: one order for every reset of an
     -- account, so two links used at once queue instead of deadlocking, and a
@@ -309,7 +344,7 @@ BEGIN
     IF v_account IS NOT NULL THEN
         UPDATE meshpass.email_token AS t SET used_at = p_now
         WHERE t.token_hash = p_token_hash AND t.account_id = v_account AND t.used_at IS NULL AND t.expires_at > p_now
-        RETURNING t.token_hash INTO v_spent;
+        RETURNING t.token_hash, t.recipient_digest INTO v_spent, v_recipient_digest;
     END IF;
     IF v_spent IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'MTP01', MESSAGE = 'the link is not valid';
@@ -322,7 +357,7 @@ BEGIN
     INSERT INTO meshpass.credential_event (account_id, kind, credentials_changed_at, created_at, next_attempt_at)
     VALUES (v_account, 'password_reset', p_now, p_now, p_now);
     INSERT INTO meshpass.mail_outbox (recipient, recipient_digest, template, created_at, expires_at, next_attempt_at)
-    VALUES (v_email, p_recipient_digest, 'password_changed', p_now, p_notice_expires_at, p_now);
+    VALUES (v_email, v_recipient_digest, 'password_changed', p_now, p_notice_expires_at, p_now);
     RETURN v_account;
 END;
 $function$;

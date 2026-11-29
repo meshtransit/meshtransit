@@ -121,18 +121,44 @@ FROM meshpass.read_password_login_v1($1)`, normalized).Scan(&record.ID, &record.
 	return record, true, nil
 }
 
-// ThrottleHit counts one failure in the window and returns the count.
+// Link purposes of ReadEmailToken.
+const (
+	PurposeRegister = "register"
+	PurposeReset    = "reset"
+)
+
+// ReadEmailToken returns the address of a link that can still be used; found
+// is false for a spent, expired or unknown link.
+func (store *Store) ReadEmailToken(ctx context.Context, tokenDigest []byte, purpose string, now time.Time) (
+	email, normalized string, found bool, err error) {
+	err = store.db.QueryRow(ctx, `SELECT email, email_normalized FROM meshpass.read_email_token_v1($1, $2, $3)`,
+		tokenDigest, purpose, now).Scan(&email, &normalized)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, storeError(err)
+	}
+	return email, normalized, true, nil
+}
+
+// ThrottleHit counts one attempt in the window and returns the count.
 func (store *Store) ThrottleHit(ctx context.Context, key []byte, windowStart time.Time) (int, error) {
 	var count int
 	err := store.db.QueryRow(ctx, `SELECT meshpass.throttle_hit_v1($1, $2)`, key, windowStart).Scan(&count)
 	return count, storeError(err)
 }
 
-// ThrottleRead returns the failures counted in the window.
-func (store *Store) ThrottleRead(ctx context.Context, key []byte, windowStart time.Time) (int, error) {
-	var count int
-	err := store.db.QueryRow(ctx, `SELECT meshpass.throttle_read_v1($1, $2)`, key, windowStart).Scan(&count)
-	return count, storeError(err)
+// ThrottleClear drops every window of one key.
+func (store *Store) ThrottleClear(ctx context.Context, key []byte) error {
+	_, err := store.db.Exec(ctx, `SELECT meshpass.throttle_clear_v1($1)`, key)
+	return storeError(err)
+}
+
+// ThrottleForgive takes back one attempt counted in the window.
+func (store *Store) ThrottleForgive(ctx context.Context, key []byte, windowStart time.Time) error {
+	_, err := store.db.Exec(ctx, `SELECT meshpass.throttle_forgive_v1($1, $2)`, key, windowStart)
+	return storeError(err)
 }
 
 // LoginCode binds a one-time code to one sign-in.
@@ -202,10 +228,10 @@ func (store *Store) RequestReset(ctx context.Context, request ResetRequest) erro
 // CompleteReset spends a reset link and sets the new password; it returns
 // the account.
 func (store *Store) CompleteReset(ctx context.Context, tokenDigest []byte, now time.Time, passwordHash,
-	pepperID string, recipientDigest []byte, noticeExpiresAt time.Time) (string, error) {
+	pepperID string, noticeExpiresAt time.Time) (string, error) {
 	var accountID string
-	err := store.db.QueryRow(ctx, `SELECT meshpass.complete_reset_v1($1, $2, $3, $4, $5, $6)::TEXT`, tokenDigest, now,
-		passwordHash, pepperID, recipientDigest, noticeExpiresAt).Scan(&accountID)
+	err := store.db.QueryRow(ctx, `SELECT meshpass.complete_reset_v1($1, $2, $3, $4, $5)::TEXT`, tokenDigest, now,
+		passwordHash, pepperID, noticeExpiresAt).Scan(&accountID)
 	return accountID, storeError(err)
 }
 

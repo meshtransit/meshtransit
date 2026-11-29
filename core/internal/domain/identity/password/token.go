@@ -35,3 +35,12 @@ func TokenDigest(token string) ([sha256.Size]byte, error) {
 	}
 	return sha256.Sum256(raw), nil
 }
+
+// BindingCookie names the cookie that binds a password sign-in to one
+// browser: the password pages set it (a token-shaped value), and the
+// connector that spends the login code reads it back.
+const BindingCookie = "__Host-mt_pw"
+
+// BindingDigest checks a browser binding's form and returns what a login
+// code stores of it.
+func BindingDigest(binding string) ([sha256.Size]byte, error) { return TokenDigest(binding) }

@@ -40,10 +40,10 @@ func withImmutableConfiguration(
 	brokerIssuer string,
 	configuration componentConfiguration,
 ) (storage.Storage, error) {
-	if len(configuration.connectors) == 0 && len(configuration.clients) == 0 {
+	if len(configuration.connectors) == 0 && len(configuration.clients) == 0 && configuration.password == nil {
 		return serverStorage, nil
 	}
-	if len(configuration.connectors) == 0 || len(configuration.clients) == 0 {
+	if (len(configuration.connectors) == 0 && configuration.password == nil) || len(configuration.clients) == 0 {
 		return nil, errImmutableConfiguration
 	}
 	wrapped := &immutableConfigurationStorage{
@@ -114,7 +114,32 @@ func withImmutableConfiguration(
 		wrapped.connectors = append(wrapped.connectors, value)
 		wrapped.connectorsByID[value.ID] = value
 	}
+	if err := wrapped.addPasswordConnector(configuration.password); err != nil {
+		return nil, err
+	}
 	return wrapped, nil
+}
+
+func (configured *immutableConfigurationStorage) addPasswordConnector(
+	connector *componentPasswordConnector,
+) error {
+	if connector == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(passwordConnectorConfig{})
+	if err != nil {
+		return errImmutableConfiguration
+	}
+	value := storage.Connector{
+		ID: connector.id, Type: passwordConnectorType, Name: connector.displayName,
+		ResourceVersion: configurationGeneration(connector.generation), Config: encoded,
+	}
+	if _, exists := configured.connectorsByID[value.ID]; exists {
+		return errImmutableConfiguration
+	}
+	configured.connectors = append(configured.connectors, value)
+	configured.connectorsByID[value.ID] = value
+	return nil
 }
 
 // withAccountPrompt returns the authorization URL with the account chooser

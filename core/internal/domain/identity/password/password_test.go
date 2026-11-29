@@ -144,3 +144,28 @@ func TestTokens(t *testing.T) {
 		}
 	}
 }
+
+// The callers keep using a password after these run (a policy check, then a
+// hash; a check, then a rehash), so none of them may touch its bytes.
+func TestPasswordBytesLeftIntact(t *testing.T) {
+	pepper, err := NewPepper("p1", bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typed := range []string{"plain-ascii-password", "Ｆｕｌｌｗｉｄｔｈ-pass-123", "café-normal-form"} {
+		secret := []byte(typed)
+		policy := Policy{MinimumLength: FloorMinimumLength, Breached: noneBreached{}}
+		_ = policy.Check(secret, Email{Normalized: "ann@x.test"}, "Ann")
+		encoded, err := Hash(secret, pepper)
+		if err != nil || string(secret) != typed {
+			t.Fatalf("%q: hash changed the input (%q), %v", typed, secret, err)
+		}
+		if matched, err := Verify(encoded, secret, pepper); err != nil || !matched || string(secret) != typed {
+			t.Fatalf("%q: verify %v %v, input %q", typed, matched, err, secret)
+		}
+	}
+}
+
+type noneBreached struct{}
+
+func (noneBreached) Contains([]byte) bool { return false }

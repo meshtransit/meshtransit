@@ -140,6 +140,7 @@ type ConfigurationFingerprint [sha256.Size]byte
 type componentConfiguration struct {
 	connectors []componentOIDCConnector
 	typed      []componentTypedConnector
+	password   *componentPasswordConnector
 	clients    []componentClient
 }
 
@@ -223,6 +224,7 @@ func resolveConfiguration(
 		return componentConfiguration{}, [sha256.Size]byte{}, errInvalidConfiguration
 	}
 	configuration.typed = typed
+	configuration.password = resolvePasswordConnector(options.PasswordConnector, options.Issuer)
 	for _, client := range options.Clients {
 		secret, err := client.SecretFile.Read()
 		if err != nil || len(secret) < minimumClientSecretBytes {
@@ -311,6 +313,7 @@ func fingerprintConfiguration(
 		return strings.Compare(left.id, right.id)
 	})
 	material = appendTypedConnectors(material, typed, options.Issuer)
+	material = appendPasswordConnector(material, configuration.password, options.Issuer)
 	fingerprint := sha256.Sum256(material)
 	clear(material)
 	return fingerprint
@@ -369,7 +372,8 @@ func validConfigurationOptions(options ServiceOptions) bool {
 		}
 		connectorIDs[connector.ID] = struct{}{}
 	}
-	if !validTypedConnectors(options.TypedConnectors, connectorIDs) {
+	if !validTypedConnectors(options.TypedConnectors, connectorIDs) ||
+		!validPasswordConnector(options.PasswordConnector, connectorIDs) {
 		return false
 	}
 	clientIDs := make(map[string]struct{}, clientCount)
@@ -573,6 +577,7 @@ func clearComponentConfiguration(configuration *componentConfiguration) {
 		configuration.typed[index].clientSecret = ""
 	}
 	configuration.typed = nil
+	configuration.password = nil
 	configuration.connectors = nil
 	configuration.clients = nil
 }

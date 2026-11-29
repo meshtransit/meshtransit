@@ -150,10 +150,16 @@ func assertMeshpassRegistration(ctx context.Context, t *testing.T, owner *pgx.Co
 		t.Fatal(err)
 	}
 	var purpose, template string
-	if err := owner.QueryRow(ctx, `SELECT t.purpose, (SELECT template FROM meshpass.mail_outbox
-    ORDER BY id DESC LIMIT 1) FROM meshpass.email_token AS t WHERE t.token_hash = $1`, mpDigest("t2")).Scan(&purpose,
-		&template); err != nil || purpose != "reset" || template != "already_registered" {
+	var tokenExpiry, mailExpiry time.Time
+	if err := owner.QueryRow(ctx, `SELECT t.purpose, t.expires_at, o.template, o.expires_at
+FROM meshpass.email_token AS t, LATERAL (SELECT template, expires_at FROM meshpass.mail_outbox
+    ORDER BY id DESC LIMIT 1) AS o WHERE t.token_hash = $1`, mpDigest("t2")).Scan(&purpose, &tokenExpiry,
+		&template, &mailExpiry); err != nil || purpose != "reset" || template != "already_registered" {
 		t.Fatalf("known email: %s, %s, %v", purpose, template, err)
+	}
+	// Its reset link lives 30 minutes, not the register link's day.
+	if !tokenExpiry.Equal(now.Add(30*time.Minute)) || !mailExpiry.Equal(tokenExpiry) {
+		t.Fatalf("known email's reset link expires %v (mail %v)", tokenExpiry, mailExpiry)
 	}
 	// Two register tokens of one new email completed at once, many times:
 	// exactly one account each time, never a deadlock.
@@ -314,18 +320,32 @@ func assertMeshpassReset(ctx context.Context, t *testing.T, owner *pgx.Conn, ope
 	}
 	request("reset-1")
 	request("reset-2")
+	// An unknown address still counts its cap (the same write as a known
+	// one) and gets no link.
+	hour, day := now.Truncate(time.Hour), now.Truncate(24*time.Hour)
+	if _, err := owner.Exec(ctx, `SELECT meshpass.request_reset_v1('nobody@x.test', $1, $2, $3, $4, '\x01', $5, $6,
+    3, $7, $8, 10)`, mpDigest("reset-nobody"), now.Add(30*time.Minute), now, mpDigest("r:nobody@x.test"),
+		mpDigest("h2:nobody@x.test"), hour, mpDigest("d2:nobody@x.test"), day); err != nil {
+		t.Fatal(err)
+	}
+	var counted, links int
+	if err := owner.QueryRow(ctx, `SELECT (SELECT n FROM meshpass.throttle WHERE key_digest = $1),
+    (SELECT pg_catalog.count(*) FROM meshpass.email_token WHERE token_hash = $2)`, mpDigest("h2:nobody@x.test"),
+		mpDigest("reset-nobody")).Scan(&counted, &links); err != nil || counted != 1 || links != 0 {
+		t.Fatalf("unknown address: cap %d, links %d, %v", counted, links, err)
+	}
 	reset := func(token string) error {
 		_, err := owner.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2,
-    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3, $4)`, mpDigest(token), now.Add(time.Minute),
-			mpDigest("r:ann@x.test"), now.Add(24*time.Hour))
+    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3)`, mpDigest(token), now.Add(time.Minute),
+			now.Add(24*time.Hour))
 		return err
 	}
 	// Two links of one account used at once: one wins, the other finds its
 	// link retired (MTP01), never a deadlock.
 	mpExpectOne(t, mpRace(ctx, t, open, 2, func(conn *pgx.Conn, index int) error {
 		_, err := conn.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2,
-    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3, $4)`, mpDigest([]string{"reset-1", "reset-2"}[index]),
-			now.Add(time.Minute), mpDigest("r:ann@x.test"), now.Add(24*time.Hour))
+    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3)`, mpDigest([]string{"reset-1", "reset-2"}[index]),
+			now.Add(time.Minute), now.Add(24*time.Hour))
 		return err
 	}), "MTP01")
 	if err := reset("reset-1"); mpState(t, err) != "MTP01" {
@@ -597,6 +617,22 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	if count, err := store.ThrottleHit(ctx, mpDigest("st-fail"), now.Truncate(time.Hour)); err != nil || count != 1 {
 		t.Fatalf("throttle: %d, %v", count, err)
 	}
+	// A successful sign-in takes its attempt back, never below zero.
+	for range 2 {
+		if err := store.ThrottleForgive(ctx, mpDigest("st-fail"), now.Truncate(time.Hour)); err != nil {
+			t.Fatalf("forgive: %v", err)
+		}
+	}
+	if count, err := store.ThrottleHit(ctx, mpDigest("st-fail"), now.Truncate(time.Hour)); err != nil || count != 1 {
+		t.Fatalf("throttle after forgiving: %d, %v", count, err)
+	}
+	// A reset clears every window of the key.
+	if err := store.ThrottleClear(ctx, mpDigest("st-fail")); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if count, err := store.ThrottleHit(ctx, mpDigest("st-fail"), now.Truncate(time.Hour)); err != nil || count != 1 {
+		t.Fatalf("throttle after clearing: %d, %v", count, err)
+	}
 	if changed, err := store.UpdatePasswordHash(ctx, registered.ID, record.PasswordHash,
 		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$cmVoYXNo", "pepper-2", now); err != nil || !changed {
 		t.Fatalf("rehash: %v, %v", changed, err)
@@ -610,10 +646,32 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 		Caps: caps("store-r")}); err != nil {
 		t.Fatal(err)
 	}
+	if email, normalized, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+		now.Add(time.Minute)); err != nil || !found || email != "Store@x.test" || normalized != "store@x.test" {
+		t.Fatalf("read reset link: %q %q %v %v", email, normalized, found, err)
+	}
+	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeRegister,
+		now.Add(time.Minute)); err != nil || found {
+		t.Fatalf("a reset link read as a register link: %v", err)
+	}
+	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+		now.Add(31*time.Minute)); err != nil || found {
+		t.Fatalf("an expired reset link still reads: %v", err)
+	}
+	mpSetAccountState(ctx, t, tx, registered.ID, "disabled")
+	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+		now.Add(time.Minute)); err != nil || found {
+		t.Fatalf("a disabled account's reset link reads: %v", err)
+	}
+	mpSetAccountState(ctx, t, tx, registered.ID, "active")
 	if id, err := store.CompleteReset(ctx, mpDigest("st-r"), now.Add(time.Minute),
-		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3", "pepper-1", mpDigest("r:store"), now.Add(24*time.Hour)); err != nil ||
+		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3", "pepper-1", now.Add(24*time.Hour)); err != nil ||
 		id != registered.ID {
 		t.Fatalf("reset: %s, %v", id, err)
+	}
+	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+		now.Add(2*time.Minute)); err != nil || found {
+		t.Fatalf("a spent reset link still reads: %v", err)
 	}
 	events, err := store.ClaimCredentialEvents(ctx, now.Add(time.Hour), time.Minute, 10)
 	if err != nil || len(events) == 0 {
@@ -627,5 +685,31 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	}
 	if removed, err := store.DeleteAccount(ctx, registered.ID, mpDigest("r:store")); err != nil || !removed {
 		t.Fatalf("delete: %v, %v", removed, err)
+	}
+	// The reset's notice carries the link's recipient digest, so deletion
+	// dropped it with the account's other mail.
+	if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+		t.Fatal(err)
+	}
+	var notices int
+	if err := tx.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM meshpass.mail_outbox
+WHERE template = 'password_changed' AND recipient = 'Store@x.test'`).Scan(&notices); err != nil || notices != 0 {
+		t.Fatalf("%d password-changed notices left after deletion, %v", notices, err)
+	}
+}
+
+// mpSetAccountState changes an account's state as the owner, inside the
+// round trip's transaction, then goes back to the runtime role.
+func mpSetAccountState(ctx context.Context, t *testing.T, tx pgx.Tx, accountID, state string) {
+	t.Helper()
+	if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE meshpass.account SET state = $1 WHERE id = $2::UUID", state,
+		accountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE meshpass_it_runtime"); err != nil {
+		t.Fatal(err)
 	}
 }

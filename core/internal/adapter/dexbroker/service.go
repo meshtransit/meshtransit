@@ -33,6 +33,8 @@ type ServiceOptions struct {
 	Issuer                    string
 	OIDCConnectors            []OIDCConnectorOptions
 	TypedConnectors           []TypedConnectorOptions
+	PasswordConnector         *PasswordConnectorOptions // nil: no email-and-password sign-in
+	PasswordCodes             PasswordCodes             // required with PasswordConnector
 	Clients                   []ClientOptions
 	ExpectedFingerprint       ConfigurationFingerprint
 	IDTokenLifetime           time.Duration
@@ -75,6 +77,10 @@ func NewService(
 	options.OIDCConnectors = slices.Clone(options.OIDCConnectors)
 	options.TypedConnectors = slices.Clone(options.TypedConnectors)
 	options.Clients = slices.Clone(options.Clients)
+	if options.PasswordConnector != nil {
+		connector := *options.PasswordConnector
+		options.PasswordConnector = &connector
+	}
 	return &Service{
 		options: options, resource: resource, logger: logger, newRuntime: newDexRuntime,
 		startDelays:      slices.Clone(startRetryDelays),
@@ -84,7 +90,8 @@ func NewService(
 
 func validServiceOptions(options ServiceOptions) bool {
 	return validFingerprintOptions(options) &&
-		options.ExpectedFingerprint != (ConfigurationFingerprint{})
+		options.ExpectedFingerprint != (ConfigurationFingerprint{}) &&
+		(options.PasswordConnector == nil) == nilServiceDependency(options.PasswordCodes)
 }
 
 // CheckConfiguration re-reads bounded secret files and proves that the exact
@@ -286,6 +293,9 @@ func (service *Service) attemptRuntime(ownedCtx context.Context, resources compo
 	configuration, err := service.resolveApprovedConfiguration()
 	if err != nil {
 		return nil, err
+	}
+	if configuration.password != nil {
+		configuration.password.codes = service.options.PasswordCodes
 	}
 	runtime, err := service.newRuntime(ownedCtx, componentOptions{
 		issuer:                     service.options.Issuer,
