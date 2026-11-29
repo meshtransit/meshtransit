@@ -206,10 +206,10 @@ func createIntegrationAPIKey(
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO mesh.api_key (
 		public_id, deployment_id, workspace_id, principal_id, account_session_id,
-		created_by_session_id, owner_kind, name, created_at, expires_at
+		created_by_session_id, owner_kind, name, created_at, expires_at, access
 	)
 	SELECT $1::UUID, s.deployment_id, s.login_workspace_id, s.principal_id, s.id,
-		creator.id, 'principal', 'runtime-it-key', s.issued_at, s.absolute_expires_at
+		creator.id, 'principal', 'runtime-it-key', s.issued_at, s.absolute_expires_at, 'read_write'
 	FROM mesh.account_session AS s
 	JOIN mesh.account_session AS creator ON creator.public_id = $3::UUID
 	WHERE s.public_id = $2::UUID`,

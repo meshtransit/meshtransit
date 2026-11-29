@@ -757,6 +757,8 @@ func Catalog() []Migration {
 			apiKeyEnrollmentKeysSQL),
 		newMigration(328, "API keys are made only with a step-up grant",
 			apiKeyCreationNeedsStepUpSQL),
+		newMigration(329, "API key access levels, the database clock, a person's key limit, the audit credential in SQL",
+			apiKeyAccessAndCredentialSQL),
 	}
 }
 
@@ -1520,3 +1522,6 @@ var apiKeyEnrollmentKeysSQL string
 
 //go:embed 000328_api_key_creation_needs_step_up.up.sql
 var apiKeyCreationNeedsStepUpSQL string
+
+//go:embed 000329_api_key_access_and_credential.up.sql
+var apiKeyAccessAndCredentialSQL string

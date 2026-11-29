@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 328 {
-		t.Fatalf("len(Catalog()) = %d, want 328", len(catalog))
+	if len(catalog) != 329 {
+		t.Fatalf("len(Catalog()) = %d, want 329", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 328 {
-		t.Fatalf("LatestVersion() = %d, want 328", LatestVersion())
+	if LatestVersion() != 329 {
+		t.Fatalf("LatestVersion() = %d, want 329", LatestVersion())
 	}
 }
 
@@ -9675,4 +9675,79 @@ func TestMigration328CreateAPIKeyNeedsTheStepUpGrant(t *testing.T) {
 		strings.Contains(sql328, "create_api_key_v2") {
 		t.Error("schema 328 must only take create_api_key_v1 away from mesh_api_rights")
 	}
+}
+
+// Schema 329 (V1-80 debt T1a): access levels, the database clock, a person's
+// limit across Workspaces, and the audit credential bound in SQL.
+func TestMigration329APIKeyAccessAndCredential(t *testing.T) {
+	t.Parallel()
+	sql := migrationVersion(t, 329).SQL
+	for _, want := range []string{
+		"ADD COLUMN key_access TEXT NOT NULL DEFAULT 'read'",
+		"ALTER TABLE mesh.api_key_permission ALTER COLUMN key_access DROP DEFAULT;",
+		"ADD COLUMN access TEXT NOT NULL DEFAULT 'read_write'",
+		"ALTER TABLE mesh.api_key ALTER COLUMN access DROP DEFAULT;",
+		"permission.permission_key IN ('enrollment_credential.issue', 'enrollment_credential.revoke')",
+		"CREATE OR REPLACE FUNCTION mesh_ops.create_api_key_v3(",
+		"hashtextextended('mesh.api_key.principal_quota', v_actor_session.principal_id)",
+		"mesh_ops.count_principal_live_api_keys_internal_v1(\n        v_actor_session.deployment_id, v_actor_session.principal_id, v_now)",
+		"v_expires_at := LEAST(v_expires_at, v_key_limit);",
+		"p_workspace_public_id uuid, p_key_public_id uuid, p_key_session_public_id uuid",
+		"AND (key_row.created_at, key_row.public_id) < (p_after_created_at, p_after_public_id)",
+	} {
+		if !strings.Contains(sql, strings.ReplaceAll(want, `\n`, "\n")) {
+			t.Errorf("schema 329 lacks %q", want)
+		}
+	}
+	// Every resolver gates a key's permission by its access, and compares
+	// time with the database clock.
+	for _, name := range []string{"resolve_network_permission_v1", "resolve_network_permission_v2",
+		"resolve_workspace_permission_v1", "console_summary_authority_internal_v2"} {
+		body := functionBody(t, sql, "mesh_ops."+name+"(")
+		if !strings.Contains(body, "mesh_ops.api_key_access_internal_v1(p_session_public_id) = 'read_write'") {
+			t.Errorf("%s does not gate keys by their access", name)
+		}
+		if regexp.MustCompile(`(<=|<|>=|>) p_evaluated_at\b`).MatchString(body) {
+			t.Errorf("%s still compares with the caller's time alone", name)
+		}
+	}
+	// Writes a key can call bind the audit credential first.
+	for _, name := range []string{"issue_enrollment_key_v1", "revoke_enrollment_key_v1", "revoke_api_key_v1"} {
+		body := functionBody(t, sql, "mesh_ops."+name+"(")
+		if !strings.Contains(body, "\nBEGIN\n    PERFORM mesh_ops.bind_actor_credential_internal_v1(p_session_public_id);\n") {
+			t.Errorf("%s does not bind the audit credential first", name)
+		}
+	}
+	// Every insert of a key names its access.
+	if got := strings.Count(sql, "created_at, expires_at, access"); got != 3 {
+		t.Errorf("key inserts naming access = %d, want 3 (v1, v2, v3)", got)
+	}
+	for _, name := range []string{"list_api_keys_v2", "read_api_key_v2", "revoke_api_key_v2",
+		"resolve_api_key_v2", "create_api_key_v3"} {
+		if !strings.Contains(sql, "GRANT EXECUTE ON FUNCTION mesh_ops."+name+"(") {
+			t.Errorf("schema 329 does not grant %s", name)
+		}
+	}
+	// A signed-in person makes a key at once (owner, 2026-11-29): v3 spends no
+	// step-up grant.
+	if body := functionBody(t, sql, "mesh_ops.create_api_key_v3("); strings.Contains(body, "step_up") {
+		t.Error("create_api_key_v3 still needs a step-up grant")
+	}
+	if strings.Contains(sql, "TO mesh_runtime") || strings.Contains(sql, "LOCK TABLE") {
+		t.Error("schema 329 grants to a login or locks a table")
+	}
+}
+
+// functionBody returns one CREATE FUNCTION statement of a migration.
+func functionBody(t *testing.T, sql, signature string) string {
+	t.Helper()
+	start := strings.Index(sql, "FUNCTION "+signature)
+	if start < 0 {
+		t.Fatalf("no function %s", signature)
+	}
+	end := strings.Index(sql[start:], "$function$;")
+	if end < 0 {
+		t.Fatalf("function %s does not end", signature)
+	}
+	return sql[start : start+end]
 }

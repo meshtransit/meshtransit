@@ -230,6 +230,7 @@ func consoleManagementOperation(item json.RawMessage, mutation bool) (json.RawMe
 	}
 	// The Console's copy takes the cookie only: never an API key.
 	delete(operation, apiKeyExtensionName)
+	delete(operation, apiKeyWriteExtensionName)
 	var parameters []json.RawMessage
 	if err := json.Unmarshal(operation["parameters"], &parameters); err != nil || len(parameters) == 0 {
 		return nil, ErrInvalidManagementProfile

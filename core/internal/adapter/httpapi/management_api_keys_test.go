@@ -12,7 +12,6 @@ import (
 	"meshtransit.net/core/internal/domain/identity"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
 	"meshtransit.net/core/internal/domain/identity/apikey"
-	"meshtransit.net/core/internal/domain/publicid"
 	"meshtransit.net/core/internal/domain/workspace"
 )
 
@@ -20,7 +19,6 @@ import (
 const (
 	apiKeyTestKey    = "01890f00-0000-7000-8000-000000000b01"
 	apiKeyTestMember = "01890f00-0000-7000-8000-000000000412"
-	apiKeyTestStepUp = "01890f00-0000-7000-8000-000000000f01"
 )
 
 func apiKeysTestPath(rest string) string {
@@ -33,7 +31,6 @@ type apiKeyManagerStub struct {
 	reads   int
 	revoked []apikey.RevokeRequest
 	failure error
-	replay  bool
 	more    bool
 }
 
@@ -51,9 +48,6 @@ func (stub *apiKeyManagerStub) Create(_ context.Context, _ accountsession.Sessio
 	stub.created = append(stub.created, request)
 	if stub.failure != nil {
 		return apikey.Created{}, stub.failure
-	}
-	if stub.replay {
-		return apikey.Created{Key: apiKeyStubKey(apikey.StateActive), Replayed: true}, nil
 	}
 	key := apiKeyStubKey(apikey.StateActive)
 	token, _ := apikey.GenerateToken(key.ID)
@@ -173,7 +167,7 @@ func TestAPIKeyHTTPBoundary(t *testing.T) {
 		{"manager forbidden", http.MethodDelete, memberItem, "", apikey.ErrForbidden, 403, 1, "permission_denied"},
 		{"member list", http.MethodGet, apiKeysTestPath("/members/" + apiKeyTestMember + "/api-keys"), "", nil, 200, 1,
 			`"keys":[`},
-		{"create over Bearer", http.MethodPost, own, `{"name":"ci","step_up_id":"` + apiKeyTestStepUp + `"}`, nil, 403, 0,
+		{"create over Bearer", http.MethodPost, own, `{"name":"ci"}`, nil, 403, 0,
 			"api_key_not_allowed"},
 		{"revoke with a body", http.MethodDelete, item, `{"x":1}`, nil, 400, 0, "invalid_request"},
 		{"wrong method", http.MethodPut, item, "", nil, 405, 0, "method_not_allowed"},
@@ -229,15 +223,13 @@ func TestClassifyAPIKeyError(t *testing.T) {
 		code   string
 		status int
 	}{
-		apikey.ErrNotFound:                 {"not_found", 404},
-		apikey.ErrForbidden:                {"permission_denied", 403},
-		apikey.ErrReauthenticationRequired: {"api_key_reauthentication_required", 403},
-		apikey.ErrLimitReached:             {"api_key_limit_reached", 409},
-		apikey.ErrEnded:                    {"api_key_ended", 409},
-		apikey.ErrReplayConflict:           {"idempotency_conflict", 409},
-		apikey.ErrDisabled:                 {"api_keys_disabled", 503},
-		apikey.ErrInvalid:                  {"invalid_request", 400},
-		apikey.ErrUnavailable:              {"temporarily_unavailable", 503},
+		apikey.ErrNotFound:     {"not_found", 404},
+		apikey.ErrForbidden:    {"permission_denied", 403},
+		apikey.ErrLimitReached: {"api_key_limit_reached", 409},
+		apikey.ErrEnded:        {"api_key_ended", 409},
+		apikey.ErrDisabled:     {"api_keys_disabled", 503},
+		apikey.ErrInvalid:      {"invalid_request", 400},
+		apikey.ErrUnavailable:  {"temporarily_unavailable", 503},
 	} {
 		if got := classifyAPIKeyError(err); got.Code != want.code || got.Status != want.status {
 			t.Errorf("%v = %s/%d, want %s/%d", err, got.Code, got.Status, want.code, want.status)
@@ -264,25 +256,25 @@ func TestBrowserManagementCreatesAPIKeys(t *testing.T) {
 		}
 		return response
 	}
-	body := `{"name":"ci","expires_in_days":30,"step_up_id":"` + apiKeyTestStepUp + `"}`
+	body := `{"name":"ci","expires_in_days":30,"access":"read_write"}`
 	created := create(body, false)
 	if created.Code != http.StatusCreated || !strings.Contains(created.Body.String(), `"token":"mtak1_`) ||
 		created.Header().Get("Cache-Control") != "no-store" || len(fixture.apiKeys.created) != 1 ||
-		fixture.apiKeys.created[0].LifetimeDays != 30 {
+		fixture.apiKeys.created[0].LifetimeDays != 30 || fixture.apiKeys.created[0].Access != apikey.AccessReadWrite {
 		t.Fatalf("create = %d; %s", created.Code, created.Body)
 	}
-	fixture.apiKeys.replay = true
-	replayed := create(body, false)
-	if replayed.Code != http.StatusOK || strings.Contains(replayed.Body.String(), `"token"`) ||
-		replayed.Header().Get(apiKeyReplayHeader) != "true" {
-		t.Fatalf("replay = %d %v; %s", replayed.Code, replayed.Header(), replayed.Body)
-	}
-	if refused := create(body, true); refused.Code != http.StatusBadRequest || len(fixture.apiKeys.created) != 2 {
+	if refused := create(body, true); refused.Code != http.StatusBadRequest || len(fixture.apiKeys.created) != 1 {
 		t.Fatalf("Idempotency-Key accepted: %d", refused.Code)
 	}
-	if defaulted := create(`{"name":"ci","step_up_id":"`+apiKeyTestStepUp+`"}`, false); defaulted.Code != http.StatusOK ||
-		fixture.apiKeys.created[2].LifetimeDays != apikey.DefaultLifetimeDays {
-		t.Fatalf("default lifetime = %+v", fixture.apiKeys.created)
+	// A key only reads, and lives the default lifetime, unless asked otherwise.
+	if defaulted := create(`{"name":"ci"}`, false); defaulted.Code != http.StatusCreated ||
+		fixture.apiKeys.created[1].LifetimeDays != apikey.DefaultLifetimeDays ||
+		fixture.apiKeys.created[1].Access != apikey.AccessRead {
+		t.Fatalf("defaults = %+v", fixture.apiKeys.created)
+	}
+	if refused := create(`{"name":"ci","access":"admin"}`, false); refused.Code != http.StatusBadRequest ||
+		len(fixture.apiKeys.created) != 2 {
+		t.Fatalf("unknown access accepted: %d", refused.Code)
 	}
 }
 
@@ -291,11 +283,6 @@ type keyRevocationStore struct{ revoked []apikey.RevokeRequest }
 
 func (*keyRevocationStore) CreateKey(context.Context, accountsession.Session, apikey.NewKeyRecord) (apikey.Key, error) {
 	return apikey.Key{}, apikey.ErrUnavailable
-}
-
-func (*keyRevocationStore) ReadKeyByStepUp(context.Context, accountsession.Session, workspace.ID,
-	publicid.ID) (apikey.Key, bool, error) {
-	return apikey.Key{}, false, apikey.ErrUnavailable
 }
 
 func (*keyRevocationStore) ListKeys(context.Context, accountsession.Session, apikey.ListRequest, int) (apikey.Page, error) {

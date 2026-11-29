@@ -17,7 +17,7 @@ func TestAPIKeyDatabaseError(t *testing.T) {
 	t.Parallel()
 	for code, want := range map[string]error{
 		"42501": apikey.ErrNotFound, "P0002": apikey.ErrNotFound, "MTM02": apikey.ErrForbidden,
-		"MTA20": apikey.ErrReauthenticationRequired, "MTA21": apikey.ErrLimitReached, "MTA22": apikey.ErrEnded,
+		"MTA21": apikey.ErrLimitReached, "MTA22": apikey.ErrEnded,
 		"22023": apikey.ErrInvalid, "23514": apikey.ErrInvalid, "40P01": apikey.ErrUnavailable,
 	} {
 		if got := apiKeyDatabaseError(&pgconn.PgError{Code: code}); !errors.Is(got, want) {
@@ -33,7 +33,8 @@ func apiKeyTestDocument(id, state string) string {
 	return fmt.Sprintf(`{"id":%q,"session_id":"01890f00-0000-7000-8000-000000000b02",`+
 		`"workspace_id":"01890f00-0000-7000-8000-000000000101","principal_id":"01890f00-0000-7000-8000-000000000011",`+
 		`"name":"ci","created_at":"2026-11-28T09:00:00.123456+00:00","last_used_at":null,`+
-		`"expires_at":"2027-02-26T09:00:00.123456+00:00","ended_at":null,"end_reason":null,"state":%q}`, id, state)
+		`"expires_at":"2027-02-26T09:00:00.123456+00:00","ended_at":null,"end_reason":null,"state":%q,`+
+		`"access":"read_write"}`, id, state)
 }
 
 func TestDecodeAPIKeyDocuments(t *testing.T) {
@@ -47,10 +48,12 @@ func TestDecodeAPIKeyDocuments(t *testing.T) {
 		t.Fatalf("lifetime = %d (exact %v), want 90 days", days, exact)
 	}
 	for name, encoded := range map[string]string{
-		"unknown field": `{"key":` + strings.TrimSuffix(apiKeyTestDocument(id, "active"), "}") + `,"token":"x"}}`,
-		"unknown state": `{"key":` + apiKeyTestDocument(id, "suspended") + `}`,
-		"trailing data": `{"key":` + apiKeyTestDocument(id, "active") + `} {}`,
-		"bad id":        `{"key":` + apiKeyTestDocument("not-a-uuid", "active") + `}`,
+		"unknown field":  `{"key":` + strings.TrimSuffix(apiKeyTestDocument(id, "active"), "}") + `,"token":"x"}}`,
+		"unknown state":  `{"key":` + apiKeyTestDocument(id, "suspended") + `}`,
+		"unknown access": `{"key":` + strings.Replace(apiKeyTestDocument(id, "active"), `"read_write"`, `"admin"`, 1) + `}`,
+		"no access":      `{"key":` + strings.Replace(apiKeyTestDocument(id, "active"), `,"access":"read_write"`, "", 1) + `}`,
+		"trailing data":  `{"key":` + apiKeyTestDocument(id, "active") + `} {}`,
+		"bad id":         `{"key":` + apiKeyTestDocument("not-a-uuid", "active") + `}`,
 	} {
 		if _, err := decodeSingleAPIKey(encoded); !errors.Is(err, apikey.ErrUnavailable) ||
 			!errors.Is(err, errAPIKeyDocument) {

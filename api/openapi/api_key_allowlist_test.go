@@ -128,3 +128,33 @@ func TestAPIKeyAllowlistOfTheCompiledContract(t *testing.T) {
 		t.Fatalf("operations open to API keys = %v, want %v", got, want)
 	}
 }
+
+// Exactly the two Enrollment key writes need a key that may write; a write
+// mark on an operation not open to keys is refused.
+func TestAPIKeyWriteOperationsOfTheCompiledContract(t *testing.T) {
+	t.Parallel()
+	ops, err := openapi.APIKeyAllowedOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writes []string
+	for _, op := range ops {
+		if op.Write {
+			writes = append(writes, op.OperationID)
+		}
+	}
+	if !slices.Equal(writes, []string{"createEnrollmentKey", "revokeEnrollmentKey"}) {
+		t.Fatalf("operations a read-only key may not use = %v", writes)
+	}
+	for name, operation := range map[string]string{
+		"write without the key mark": `{"operationId": "op", "x-meshtransit-api-key-write": true, ` +
+			`"security": [{"accountSessionBearer": []}]}`,
+		"write not a boolean": `{"operationId": "op", "x-meshtransit-api-key": true, ` +
+			`"x-meshtransit-api-key-write": "yes", "security": ` + either + `}`,
+	} {
+		doc := `{"openapi": "3.1.0", "paths": {"/api/v1/workspaces/{workspace_id}/x": {"post": ` + operation + `}}}`
+		if _, err := openapi.APIKeyAllowedOperationsFromDocument([]byte(doc)); !errors.Is(err, openapi.ErrInvalidManagementProfile) {
+			t.Errorf("%s: error = %v, want ErrInvalidManagementProfile", name, err)
+		}
+	}
+}

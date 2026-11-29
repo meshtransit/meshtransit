@@ -76,9 +76,12 @@ const (
 
 // Params contains validated durable fields returned by Account Session authority.
 type Params struct {
-	ID                           ID
-	Kind                         Kind
-	APIKeyID                     publicid.ID
+	ID       ID
+	Kind     Kind
+	APIKeyID publicid.ID
+	// APIKeyMayWrite: the API key may use permissions that change things,
+	// not only those that read (schema 329). Always false for a person.
+	APIKeyMayWrite               bool
 	DeploymentID                 deployment.ID
 	PrincipalID                  identity.PrincipalID
 	IdentitySubjectID            IdentitySubjectID
@@ -101,6 +104,7 @@ type Session struct {
 	id                           ID
 	kind                         Kind
 	apiKeyID                     publicid.ID
+	apiKeyMayWrite               bool
 	deploymentID                 deployment.ID
 	principalID                  identity.PrincipalID
 	identitySubjectID            IdentitySubjectID
@@ -128,6 +132,7 @@ func NewSession(params Params) (Session, error) {
 		id:                           params.ID,
 		kind:                         kind,
 		apiKeyID:                     params.APIKeyID,
+		apiKeyMayWrite:               params.APIKeyMayWrite,
 		deploymentID:                 params.DeploymentID,
 		principalID:                  params.PrincipalID,
 		identitySubjectID:            params.IdentitySubjectID,
@@ -165,6 +170,12 @@ func (session Session) APIKeyID() (publicid.ID, bool) {
 		return publicid.ID{}, false
 	}
 	return session.apiKeyID, true
+}
+
+// APIKeyMayWrite reports whether this API key may use permissions that
+// change things; a person's Session reports false (their roles decide).
+func (session Session) APIKeyMayWrite() bool {
+	return session.kind == KindAPIKey && session.apiKeyMayWrite
 }
 
 // DeploymentID returns the exact Deployment boundary.
@@ -235,7 +246,7 @@ func (session Session) IsValid() bool {
 	}
 	switch session.kind {
 	case KindInteractive:
-		return session.apiKeyID == (publicid.ID{})
+		return session.apiKeyID == (publicid.ID{}) && !session.apiKeyMayWrite
 	case KindAPIKey:
 		return session.apiKeyID.IsValid() && session.hasLoginWorkspace &&
 			session.idleExpiresAt.Equal(session.absoluteExpiresAt)

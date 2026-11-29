@@ -48,7 +48,7 @@ func assertPostgreSQLAPIKeyStepUp(
 	assertStepUpSecurityRejections(ctx, t, admin, store, route, meta, confirmer, wsID, subjectDigest, freshAuthTime)
 	assertStepUpWorkerExpiry(ctx, t, admin, workerPool, store, route, meta, confirmer, wsID)
 	assertStepUpConcurrentLogoutAllNoDeadlock(ctx, t, admin, runtimeConn, store, route, meta, confirmer, wsID, subjectDigest)
-	assertGoAPIKeyManagement(ctx, t, admin, runtimePool, store, route, meta, confirmer, wsID, subjectDigest, freshAuthTime)
+	assertGoAPIKeyManagement(ctx, t, admin, runtimePool, confirmer, wsID)
 }
 
 func assertStepUpHashParity(

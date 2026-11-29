@@ -11,7 +11,8 @@ import (
 // #nosec G101 -- PostgreSQL GUC configuration SQL, not a credential.
 const setActorCredentialContextSQL = `SELECT
     pg_catalog.set_config('mesh.actor_credential_kind', $1, TRUE),
-    pg_catalog.set_config('mesh.actor_credential_public_id', $2, TRUE)`
+    pg_catalog.set_config('mesh.actor_credential_public_id', $2, TRUE),
+    pg_catalog.set_config('mesh.actor_credential_source', '', TRUE)`
 
 // beginPoolTxWithActorCredential starts a pgx transaction and, for read-write
 // transactions carrying a verified API key credential in ctx, propagates the

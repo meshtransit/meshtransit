@@ -9,7 +9,11 @@ import (
 
 const (
 	// #nosec G101 -- OpenAPI extension property name, not a credential.
-	apiKeyExtensionName       = "x-meshtransit-api-key"
+	apiKeyExtensionName = "x-meshtransit-api-key"
+	// apiKeyWriteExtensionName marks an operation open to keys that changes
+	// things: only a key that may write uses it (schema 329).
+	// #nosec G101 -- OpenAPI extension property name, not a credential.
+	apiKeyWriteExtensionName  = "x-meshtransit-api-key-write"
 	apiKeyBearerScheme        = "apiKeyBearer"
 	workspaceScopedPathPrefix = "/api/v1/workspaces/{workspace_id}/"
 	maximumAPIKeyAllowedOps   = 512
@@ -21,6 +25,8 @@ type APIKeyOperation struct {
 	Method       string
 	PathTemplate string
 	OperationID  string
+	// Write: only a key that may write uses this operation.
+	Write bool
 }
 
 var apiKeyContractMethods = map[string]string{
@@ -88,6 +94,10 @@ func extractPathAPIKeyOperations(pathTemplate string, rawItem json.RawMessage) (
 		if err != nil || enabled != operationAllowsAPIKeyBearer(operation) {
 			return nil, ErrInvalidManagementProfile
 		}
+		write, err := apiKeyFlag(operation, apiKeyWriteExtensionName)
+		if err != nil || (write && !enabled) {
+			return nil, ErrInvalidManagementProfile
+		}
 		if !enabled {
 			continue
 		}
@@ -102,6 +112,7 @@ func extractPathAPIKeyOperations(pathTemplate string, rawItem json.RawMessage) (
 			Method:       httpMethod,
 			PathTemplate: pathTemplate,
 			OperationID:  operationID,
+			Write:        write,
 		})
 	}
 	return allowed, nil
@@ -122,7 +133,13 @@ func validAPIKeyPathTemplate(pathTemplate string) bool {
 // apiKeyMarked reads "x-meshtransit-api-key": absent is false; anything but
 // a JSON boolean is an error.
 func apiKeyMarked(operation map[string]json.RawMessage) (bool, error) {
-	rawFlag, present := operation[apiKeyExtensionName]
+	return apiKeyFlag(operation, apiKeyExtensionName)
+}
+
+// apiKeyFlag reads one boolean extension: absent is false; anything but a
+// JSON boolean is an error.
+func apiKeyFlag(operation map[string]json.RawMessage, name string) (bool, error) {
+	rawFlag, present := operation[name]
 	if !present {
 		return false, nil
 	}

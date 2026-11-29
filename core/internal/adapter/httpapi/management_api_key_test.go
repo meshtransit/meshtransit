@@ -37,6 +37,12 @@ func (fn apiKeyAuthFunc) Authenticate(ctx context.Context, token apikey.Token) (
 
 func apiKeySessionFixture(t *testing.T, keyID apikey.ID, wsID, principalID string) accountsession.Session {
 	t.Helper()
+	return apiKeySessionWithAccess(t, keyID, wsID, principalID, true)
+}
+
+func apiKeySessionWithAccess(t *testing.T, keyID apikey.ID, wsID, principalID string,
+	mayWrite bool) accountsession.Session {
+	t.Helper()
 	depID, _ := deployment.ParseID("01890f00-0000-7000-8000-000000000001")
 	pID, _ := identity.ParsePrincipalID(principalID)
 	sessID, _ := accountsession.ParseID("01890f00-0000-7000-8000-000000000841")
@@ -45,7 +51,7 @@ func apiKeySessionFixture(t *testing.T, keyID apikey.ID, wsID, principalID strin
 	now := time.Date(2026, time.November, 28, 12, 0, 0, 0, time.UTC)
 	exp := now.Add(24 * time.Hour)
 	sess, err := accountsession.NewSession(accountsession.Params{
-		ID: sessID, Kind: accountsession.KindAPIKey, APIKeyID: publicid.ID(keyID),
+		ID: sessID, Kind: accountsession.KindAPIKey, APIKeyID: publicid.ID(keyID), APIKeyMayWrite: mayWrite,
 		DeploymentID: depID, PrincipalID: pID, IdentitySubjectID: subID,
 		LoginWorkspaceID: wID, HasLoginWorkspace: true,
 		AuthenticationTime: now.Add(-time.Minute), ACR: "urn:meshtransit:test", AMR: []string{"pwd"},
@@ -576,6 +582,41 @@ func TestAPIKeyAllowlistRefusesNonIDPlaceholders(t *testing.T) {
 		if _, err := NewAPIKeyAllowlist([]openapi.APIKeyOperation{{Method: http.MethodGet, PathTemplate: template,
 			OperationID: "op"}}); !errors.Is(err, ErrInvalidManagementHandler) {
 			t.Errorf("%s compiled: %v", template, err)
+		}
+	}
+}
+
+// A key made to read only is refused an operation marked as a write before
+// the handler runs; a key that may write gets past admission.
+func TestManagementHandlerReadOnlyAPIKeyIsRefusedWrites(t *testing.T) {
+	t.Parallel()
+	keyID, _ := apikey.ParseID("01890f00-0000-7000-8000-000000000953")
+	tok, _ := apikey.GenerateToken(keyID)
+	allowlist, _ := NewAPIKeyAllowlist([]openapi.APIKeyOperation{{
+		Method:       http.MethodPost,
+		PathTemplate: "/api/v1/workspaces/{workspace_id}/networks/{network_id}/devices/{device_id}/actions/revoke",
+		OperationID:  "revokeDevice", Write: true,
+	}})
+	path := "/api/v1/workspaces/" + managementWorkspaceID() + "/networks/" + managementNetworkID() +
+		"/devices/" + managementDeviceID() + "/actions/revoke"
+	for _, mayWrite := range []bool{false, true} {
+		sess := apiKeySessionWithAccess(t, keyID, managementWorkspaceID(), "01890f00-0000-7000-8000-000000000401", mayWrite)
+		called := false
+		handler := buildAPIKeyTestHandler(t, apiKeyTestHandlerConfig{
+			apiKeys:   apiKeyAuthFunc(func(context.Context, apikey.Token) (accountsession.Session, error) { return sess, nil }),
+			allowlist: allowlist,
+			revoke: func(context.Context, revocation.Command) (revocation.Result, error) {
+				called = true
+				return revocation.Result{}, errors.New("stub")
+			},
+		})
+		req := newManagementRequest(t, http.MethodPost, path, `{"reason":"rotate"}`)
+		req.Header.Set("Authorization", "Bearer "+tok.Encoded())
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		readOnly := resp.Code == http.StatusForbidden && strings.Contains(resp.Body.String(), `"code":"api_key_read_only"`)
+		if readOnly == mayWrite || called == !mayWrite {
+			t.Fatalf("may write %v: status=%d called=%v body=%s", mayWrite, resp.Code, called, resp.Body.String())
 		}
 	}
 }

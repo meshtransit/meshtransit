@@ -33,15 +33,10 @@ var (
 	// ErrForbidden reports an actor the operation refuses (a key managing
 	// keys, the owner's or one's own keys as a manager).
 	ErrForbidden = errors.New("api key: forbidden")
-	// ErrReauthenticationRequired asks for a fresh step-up sign-in.
-	ErrReauthenticationRequired = errors.New("api key: re-authentication required")
 	// ErrLimitReached reports the per-person or per-Workspace live key limit.
 	ErrLimitReached = errors.New("api key: limit reached")
 	// ErrEnded reports a key that is already revoked or expired.
 	ErrEnded = errors.New("api key: already ended")
-	// ErrReplayConflict reports a retried creation whose request differs from
-	// the key its step-up already created.
-	ErrReplayConflict = errors.New("api key: replay conflicts with the created key")
 	// ErrUnavailable classifies a store failure.
 	ErrUnavailable = errors.New("api key: management unavailable")
 	// ErrDisabled reports a Core without an API key digest keyring.
@@ -58,6 +53,19 @@ const (
 	StateRevoked State = "revoked"
 )
 
+// Access is what a key may do with its person's permissions, fixed when the
+// key is made: only read, or read and change things.
+type Access string
+
+// Key access levels.
+const (
+	AccessRead      Access = "read"
+	AccessReadWrite Access = "read_write"
+)
+
+// IsValid reports whether access is a known level.
+func (access Access) IsValid() bool { return access == AccessRead || access == AccessReadWrite }
+
 // Key is one personal API key's metadata; it never carries secret material.
 type Key struct {
 	ID          ID
@@ -70,6 +78,7 @@ type Key struct {
 	EndedAt     *time.Time
 	EndReason   string
 	State       State
+	Access      Access
 }
 
 // LifetimeDays reports the whole number of days the key was created for.
@@ -93,20 +102,20 @@ type Page struct {
 	Next *Cursor
 }
 
-// CreateRequest asks for a new key after a step-up re-authentication.
+// CreateRequest asks for a new key; the Console's signed-in person asks,
+// with its cookie and CSRF proof (no second sign-in, owner 2026-11-29).
 type CreateRequest struct {
 	WorkspaceID   workspace.ID
-	StepUpID      publicid.ID
 	Name          string
 	LifetimeDays  int
+	Access        Access
 	CorrelationID publicid.ID
 }
 
-// Created is a new key with its token, shown once, or a replay without it.
+// Created is a new key with its token, shown once.
 type Created struct {
-	Key      Key
-	Token    Token
-	Replayed bool
+	Key   Key
+	Token Token
 }
 
 // ListRequest lists the caller's keys, or a member's keys for a manager.
@@ -128,11 +137,11 @@ type RevokeRequest struct {
 // NewKeyRecord is what the store persists for a new key: never the token.
 type NewKeyRecord struct {
 	WorkspaceID   workspace.ID
-	StepUpID      publicid.ID
 	KeyID         ID
 	KeySessionID  publicid.ID
 	Name          string
 	LifetimeDays  int
+	Access        Access
 	Digest        Digest
 	CorrelationID publicid.ID
 }
@@ -140,7 +149,6 @@ type NewKeyRecord struct {
 // Store persists and authorizes key management in one transaction each.
 type Store interface {
 	CreateKey(context.Context, accountsession.Session, NewKeyRecord) (Key, error)
-	ReadKeyByStepUp(context.Context, accountsession.Session, workspace.ID, publicid.ID) (Key, bool, error)
 	ListKeys(context.Context, accountsession.Session, ListRequest, int) (Page, error)
 	ReadKey(context.Context, accountsession.Session, workspace.ID, ID) (Key, error)
 	RevokeKey(context.Context, accountsession.Session, RevokeRequest) (Key, error)
@@ -179,17 +187,16 @@ func NormalizeName(raw string) (string, error) {
 	return name, nil
 }
 
-// Create makes a key for the calling person. A retried request whose
-// step-up already created a key gets that key back, without its token.
+// Create makes a key for the calling person.
 func (manager *Manager) Create(ctx context.Context, session accountsession.Session,
 	request CreateRequest) (Created, error) {
 	if ctx == nil || manager == nil || !session.IsValid() || session.IsAPIKey() {
 		return Created{}, ErrForbidden
 	}
 	name, err := NormalizeName(request.Name)
-	if err != nil || !request.WorkspaceID.IsValid() || !request.StepUpID.IsValid() ||
+	if err != nil || !request.WorkspaceID.IsValid() ||
 		request.LifetimeDays < MinimumLifetimeDays || request.LifetimeDays > MaximumLifetimeDays ||
-		!request.CorrelationID.IsValid() {
+		!request.Access.IsValid() || !request.CorrelationID.IsValid() {
 		return Created{}, ErrInvalid
 	}
 	if manager.keyring == nil {
@@ -200,9 +207,6 @@ func (manager *Manager) Create(ctx context.Context, session accountsession.Sessi
 		return Created{}, err
 	}
 	key, err := manager.store.CreateKey(ctx, session, record)
-	if errors.Is(err, ErrReauthenticationRequired) {
-		return manager.replay(ctx, session, request.WorkspaceID, request.StepUpID, name, request.LifetimeDays)
-	}
 	if err != nil {
 		return Created{}, err
 	}
@@ -227,28 +231,10 @@ func (manager *Manager) newRecord(request CreateRequest, name string) (NewKeyRec
 		return NewKeyRecord{}, Token{}, errors.Join(ErrUnavailable, err)
 	}
 	return NewKeyRecord{
-		WorkspaceID: request.WorkspaceID, StepUpID: request.StepUpID, KeyID: keyID, KeySessionID: sessionID,
-		Name: name, LifetimeDays: request.LifetimeDays, Digest: digest, CorrelationID: request.CorrelationID,
+		WorkspaceID: request.WorkspaceID, KeyID: keyID, KeySessionID: sessionID,
+		Name: name, LifetimeDays: request.LifetimeDays, Access: request.Access, Digest: digest,
+		CorrelationID: request.CorrelationID,
 	}, token, nil
-}
-
-// replay answers a creation whose single-use grant is spent: the same
-// request gets its key's metadata, a different one a conflict, and a grant
-// that created nothing asks for a new sign-in.
-func (manager *Manager) replay(ctx context.Context, session accountsession.Session, workspaceID workspace.ID,
-	stepUpID publicid.ID, name string, lifetimeDays int) (Created, error) {
-	existing, found, err := manager.store.ReadKeyByStepUp(ctx, session, workspaceID, stepUpID)
-	if err != nil {
-		return Created{}, err
-	}
-	if !found {
-		return Created{}, ErrReauthenticationRequired
-	}
-	days, exact := existing.LifetimeDays()
-	if existing.Name != name || !exact || days != lifetimeDays {
-		return Created{}, ErrReplayConflict
-	}
-	return Created{Key: existing, Replayed: true}, nil
 }
 
 // List returns one page of the caller's keys, or of a member's keys.

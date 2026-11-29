@@ -22457,7 +22457,7 @@
       "post": {
         "operationId": "createAPIKey",
         "summary": "Create a personal API key",
-        "description": "Only from the Console, right after a step-up sign-in (POST /auth/v1/session/step-up/start with operation create_api_key) whose step_up_id this request spends. At most 20 live keys a person and 500 a Workspace; creations are rate-limited to a burst of 10, then one every 6 minutes. The token is shown once. A retry with the same step_up_id, name and lifetime gets the key without its token; anything else conflicts. Send no Idempotency-Key.",
+        "description": "Only from the Console, by the signed-in person. At most 20 live keys a person across Workspaces and 500 a Workspace; creations are rate-limited to a burst of 10, then one every 6 minutes. The token is shown once. A key only reads unless access is read_write. Send no Idempotency-Key.",
         "security": [
           {
             "accountSessionCookie": [],
@@ -22492,8 +22492,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "name",
-                  "step_up_id"
+                  "name"
                 ],
                 "properties": {
                   "name": {
@@ -22507,9 +22506,14 @@
                     "maximum": 365,
                     "default": 90
                   },
-                  "step_up_id": {
+                  "access": {
                     "type": "string",
-                    "format": "uuid"
+                    "enum": [
+                      "read",
+                      "read_write"
+                    ],
+                    "default": "read",
+                    "description": "What the key may do with the person's permissions; a key only reads unless read_write is chosen"
                   }
                 }
               }
@@ -22552,53 +22556,6 @@
                           "type": "string",
                           "pattern": "^mtak1_[0-9A-Za-z]+_[0-9A-Za-z]+_[0-9A-Za-z]+$",
                           "description": "The whole token, shown only in this answer"
-                        }
-                      }
-                    },
-                    "correlation_id": {
-                      "type": "string",
-                      "format": "uuid"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "This sign-in already created the key: its metadata, never the token",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              },
-              "Idempotent-Replayed": {
-                "schema": {
-                  "type": "string",
-                  "const": "true"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "data",
-                    "correlation_id"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "key"
-                      ],
-                      "properties": {
-                        "key": {
-                          "$ref": "#/components/schemas/APIKey"
                         }
                       }
                     },

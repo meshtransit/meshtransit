@@ -16,7 +16,6 @@ import (
 	"meshtransit.net/core/internal/domain/identity"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
 	"meshtransit.net/core/internal/domain/identity/apikey"
-	"meshtransit.net/core/internal/domain/identity/oidcauth"
 	"meshtransit.net/core/internal/domain/network"
 	"meshtransit.net/core/internal/domain/networksummary"
 	"meshtransit.net/core/internal/domain/node/inventory"
@@ -26,49 +25,23 @@ import (
 )
 
 type apiKeyManagementFixture struct {
-	admin    *pgx.Conn
-	manager  *apikey.Manager
-	service  *apikey.Service
-	session  accountsession.Session
-	ws       workspace.ID
-	stepUpID publicid.ID
+	admin   *pgx.Conn
+	manager *apikey.Manager
+	service *apikey.Service
+	session accountsession.Session
+	ws      workspace.ID
 }
 
-// assertGoAPIKeyManagement drives the Go store against PostgreSQL: a key made
-// from a real step-up grant authenticates, a retry gets it back without its
-// token, and the key revokes itself with its credential on the audit record.
+// assertGoAPIKeyManagement drives the Go store against PostgreSQL: the
+// signed-in person makes a key at once (no second sign-in), the key
+// authenticates, and it revokes itself with its credential on the audit record.
 func assertGoAPIKeyManagement(
 	ctx context.Context, t *testing.T, admin *pgx.Conn, runtimePool *postgresadapter.Pool,
-	store *postgresadapter.StepUpTransactionStore, route oidcauth.Route, meta oidcauth.Metadata,
-	session accountsession.Session, wsID workspace.ID, subjectDigest oidcauth.SubjectDigest, previousAuth time.Time,
+	session accountsession.Session, wsID workspace.ID,
 ) {
 	t.Helper()
 	f := newAPIKeyManagementFixture(t, admin, runtimePool, session, wsID)
-	pending, claimed := createAndClaimStepUp(ctx, t, admin, store, route, meta, session, wsID)
-	// Each grant of a Session needs a later sign-in than every earlier one.
-	var latest *time.Time
-	if err := admin.QueryRow(ctx, `SELECT pg_catalog.max(grant_row.authentication_time)
-FROM mesh.step_up_grant AS grant_row JOIN mesh.account_session AS session ON session.id = grant_row.account_session_id
-WHERE session.public_id = $1::UUID`, session.ID().String()).Scan(&latest); err != nil {
-		t.Fatalf("latest step-up sign-in: %v", err)
-	}
-	if latest != nil && latest.After(previousAuth) {
-		previousAuth = *latest
-	}
-	authTime := readIntegrationDBClock(ctx, t, admin).UTC().Truncate(time.Second)
-	if !authTime.After(previousAuth) {
-		authTime = previousAuth.UTC().Add(time.Second)
-	}
-	dbNow := readIntegrationDBClock(ctx, t, admin)
-	if _, err := store.CompleteStepUp(ctx, oidcauth.StepUpCompleteCommand{
-		Claimed: claimed, Session: session, OperationKind: oidcauth.StepUpCreateAPIKey,
-		SubjectActive: subjectDigest, AuthTime: authTime, ACR: session.ACR(),
-		ProviderExpiresAt: dbNow.Add(10 * time.Minute), IDs: newIntegrationStepUpCompletionIDs(t),
-	}); err != nil {
-		t.Fatalf("CompleteStepUp(): %v", err)
-	}
-	f.stepUpID = publicid.ID(pending.TransactionID())
-	created := f.createAndReplay(ctx, t)
+	created := f.create(ctx, t)
 	keySession := f.authenticate(ctx, t, created.Token, true)
 	f.listAndRead(ctx, t, created.Key.ID)
 	f.refusals(ctx, t, created.Key.ID)
@@ -112,25 +85,19 @@ func newAPIKeyManagementFixture(t *testing.T, admin *pgx.Conn,
 
 func (f apiKeyManagementFixture) request(name string, days int) apikey.CreateRequest {
 	correlation, _ := publicid.New()
-	return apikey.CreateRequest{WorkspaceID: f.ws, StepUpID: f.stepUpID, Name: name, LifetimeDays: days,
-		CorrelationID: correlation}
+	return apikey.CreateRequest{WorkspaceID: f.ws, Name: name, LifetimeDays: days,
+		Access: apikey.AccessRead, CorrelationID: correlation}
 }
 
-func (f apiKeyManagementFixture) createAndReplay(ctx context.Context, t *testing.T) apikey.Created {
+func (f apiKeyManagementFixture) create(ctx context.Context, t *testing.T) apikey.Created {
 	t.Helper()
 	created, err := f.manager.Create(ctx, f.session, f.request("go-store", 30))
-	if err != nil || created.Replayed || !created.Token.IsValid() || created.Key.State != apikey.StateActive {
+	if err != nil || !created.Token.IsValid() || created.Key.State != apikey.StateActive ||
+		created.Key.Access != apikey.AccessRead {
 		t.Fatalf("Create() = %+v, %v", created.Key, err)
 	}
 	if days, exact := created.Key.LifetimeDays(); !exact || days != 30 {
 		t.Fatalf("created lifetime = %d days (exact %v), want 30", days, exact)
-	}
-	replay, err := f.manager.Create(ctx, f.session, f.request("go-store", 30))
-	if err != nil || !replay.Replayed || replay.Token.IsValid() || replay.Key.ID != created.Key.ID {
-		t.Fatalf("replayed Create() = %+v (replayed %v), %v", replay.Key, replay.Replayed, err)
-	}
-	if _, err := f.manager.Create(ctx, f.session, f.request("other-name", 30)); !errors.Is(err, apikey.ErrReplayConflict) {
-		t.Fatalf("conflicting replay error = %v, want ErrReplayConflict", err)
 	}
 	if got := f.auditCount(ctx, t, "api_key.created", created.Key.ID, false); got != 1 {
 		t.Fatalf("creation recorded %d times, want once", got)

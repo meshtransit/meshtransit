@@ -24,7 +24,6 @@ const (
 	apiKeyPageTokenVersion = 1
 	maximumAPIKeyPageToken = 512
 	// #nosec G101 -- HTTP header name, not a credential.
-	apiKeyReplayHeader = "Idempotent-Replayed"
 )
 
 // APIKeyManager is the personal API key management a handler needs.
@@ -211,34 +210,32 @@ func (handler *ManagementHandler) createAPIKey(ctx context.Context, response htt
 	var body struct {
 		Name          *string `json:"name"`
 		ExpiresInDays *int    `json:"expires_in_days"`
-		StepUpID      *string `json:"step_up_id"`
+		Access        *string `json:"access"`
 	}
-	if !readDeviceGroupBody(response, request, &body) || body.Name == nil || body.StepUpID == nil {
+	if !readDeviceGroupBody(response, request, &body) || body.Name == nil {
 		return fail(*invalidManagementRequest())
 	}
-	stepUpID, ok := canonicalPublicID(*body.StepUpID)
 	days := apikey.DefaultLifetimeDays
 	if body.ExpiresInDays != nil {
 		days = *body.ExpiresInDays
 	}
-	if !ok {
+	// A key only reads unless its person chose otherwise (schema 329).
+	access := apikey.AccessRead
+	if body.Access != nil {
+		access = apikey.Access(*body.Access)
+	}
+	if !access.IsValid() {
 		return fail(*invalidManagementRequest())
 	}
 	if limitErr := handler.limitAPIKeyCreation(ctx, response, path, session); limitErr != nil {
 		return fail(*limitErr)
 	}
 	created, err := handler.apiKeyManager.Create(ctx, session, apikey.CreateRequest{
-		WorkspaceID: path.workspaceID, StepUpID: stepUpID, Name: *body.Name, LifetimeDays: days,
-		CorrelationID: correlationID,
+		WorkspaceID: path.workspaceID, Name: *body.Name, LifetimeDays: days,
+		Access: access, CorrelationID: correlationID,
 	})
 	if err != nil {
 		return fail(handler.apiKeyFailure(ctx, err))
-	}
-	if created.Replayed {
-		response.Header().Set(apiKeyReplayHeader, "true")
-		writeAPIKeyData(ctx, handler, response, http.StatusOK, correlationID,
-			apiKeyCreatedBody{Key: newAPIKeyBody(created.Key)})
-		return "success"
 	}
 	token := created.Token.Encoded()
 	writeAPIKeyData(ctx, handler, response, http.StatusCreated, correlationID,
@@ -300,6 +297,7 @@ type apiKeyBody struct {
 	LastUsedAt    *string `json:"last_used_at"`
 	EndedAt       *string `json:"ended_at"`
 	EndReason     *string `json:"end_reason"`
+	Access        string  `json:"access"`
 }
 
 type apiKeyPageBody struct {
@@ -324,7 +322,7 @@ func newAPIKeyBody(key apikey.Key) apiKeyBody {
 		ID: key.ID.String(), DisplayPrefix: key.ID.DisplayPrefix(), WorkspaceID: key.WorkspaceID.String(),
 		PrincipalID: key.PrincipalID.String(), Name: key.Name, State: string(key.State),
 		CreatedAt: key.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: key.ExpiresAt.UTC().Format(time.RFC3339),
-		LastUsedAt: formatted(key.LastUsedAt), EndedAt: formatted(key.EndedAt),
+		LastUsedAt: formatted(key.LastUsedAt), EndedAt: formatted(key.EndedAt), Access: string(key.Access),
 	}
 	if key.EndReason != "" {
 		reason := key.EndReason
@@ -397,18 +395,12 @@ func classifyAPIKeyError(err error) managementError {
 	case errors.Is(err, apikey.ErrForbidden):
 		return managementError{Status: http.StatusForbidden, Code: "permission_denied",
 			Message: "You cannot manage these API keys"}
-	case errors.Is(err, apikey.ErrReauthenticationRequired):
-		return managementError{Status: http.StatusForbidden, Code: "api_key_reauthentication_required",
-			Message: "Sign in again to create an API key"}
 	case errors.Is(err, apikey.ErrLimitReached):
 		return managementError{Status: http.StatusConflict, Code: "api_key_limit_reached",
 			Message: "The API key limit is reached: 20 per person and 500 per Workspace"}
 	case errors.Is(err, apikey.ErrEnded):
 		return managementError{Status: http.StatusConflict, Code: "api_key_ended",
 			Message: "The API key has already ended"}
-	case errors.Is(err, apikey.ErrReplayConflict):
-		return managementError{Status: http.StatusConflict, Code: "idempotency_conflict",
-			Message: "This sign-in already created a different API key"}
 	case errors.Is(err, apikey.ErrDisabled):
 		return managementError{Status: http.StatusServiceUnavailable, Code: "api_keys_disabled",
 			Message: "API keys are not enabled on this server"}

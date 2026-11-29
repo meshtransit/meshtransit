@@ -3843,6 +3843,7 @@
           }
         ],
         "x-meshtransit-api-key": true,
+        "x-meshtransit-api-key-write": true,
         "parameters": [
           {
             "$ref": "#/components/parameters/WorkspaceID"
@@ -4059,6 +4060,7 @@
           }
         ],
         "x-meshtransit-api-key": true,
+        "x-meshtransit-api-key-write": true,
         "parameters": [
           {
             "$ref": "#/components/parameters/WorkspaceID"
@@ -10768,7 +10770,8 @@
           "expires_at",
           "last_used_at",
           "ended_at",
-          "end_reason"
+          "end_reason",
+          "access"
         ],
         "properties": {
           "id": {
@@ -10831,6 +10834,14 @@
               "null"
             ],
             "maxLength": 64
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "read_write"
+            ],
+            "description": "What the key may do with its person's live permissions, fixed when it is made: read only, or read and change things (issue and revoke Enrollment keys)"
           }
         }
       },

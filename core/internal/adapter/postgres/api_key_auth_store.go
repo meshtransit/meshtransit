@@ -36,8 +36,9 @@ FROM (SELECT
     token_digest_algorithm,
     token_digest_key_id,
     token_digest,
-    last_used_at
-FROM mesh_ops.resolve_api_key_v1(
+    last_used_at,
+    access
+FROM mesh_ops.resolve_api_key_v2(
     $1::UUID,
     $2::BIGINT,
     $3::UUID
@@ -175,7 +176,7 @@ func (store *APIKeyAuthStore) TouchAPIKeyUsage(
 
 func scanResolvedAPIKey(row accountSessionRow) (apikey.Resolved, error) {
 	var sessionPublicID, deploymentPublicID, principalPublicID, subjectPublicID, workspacePublicID string
-	var apiKeyPublicID, digestAlgorithm, digestKeyID string
+	var apiKeyPublicID, digestAlgorithm, digestKeyID, access string
 	var digestRaw []byte
 	var authenticationTime, idleExpiresAt, absoluteExpiresAt, resolvedAt time.Time
 	var lastUsedAt *time.Time
@@ -187,7 +188,7 @@ func scanResolvedAPIKey(row accountSessionRow) (apikey.Resolved, error) {
 		&workspacePublicID, &authenticationTime, &acr, &amr, &sessionVersion,
 		&principalGeneration, &accountGeneration, &providerGeneration, &recoveryEpoch,
 		&idleExpiresAt, &absoluteExpiresAt, &apiKeyPublicID,
-		&digestAlgorithm, &digestKeyID, &digestRaw, &lastUsedAt, &resolvedAt,
+		&digestAlgorithm, &digestKeyID, &digestRaw, &lastUsedAt, &access, &resolvedAt,
 	)
 	if err != nil {
 		return apikey.Resolved{}, err
@@ -201,13 +202,13 @@ func scanResolvedAPIKey(row accountSessionRow) (apikey.Resolved, error) {
 		absoluteExpiresAt: absoluteExpiresAt, resolvedAt: resolvedAt, lastUsedAt: lastUsedAt,
 		acr: acr, amr: amr, sessionVersion: sessionVersion,
 		principalGeneration: principalGeneration, accountGeneration: accountGeneration,
-		providerGeneration: providerGeneration, recoveryEpoch: recoveryEpoch,
+		providerGeneration: providerGeneration, recoveryEpoch: recoveryEpoch, access: access,
 	})
 }
 
 type resolvedAPIKeyFields struct {
 	sessionPublicID, deploymentPublicID, principalPublicID, subjectPublicID, workspacePublicID string
-	apiKeyPublicID, digestAlgorithm, digestKeyID                                               string
+	apiKeyPublicID, digestAlgorithm, digestKeyID, access                                       string
 	digestRaw                                                                                  []byte
 	authenticationTime, idleExpiresAt, absoluteExpiresAt, resolvedAt                           time.Time
 	lastUsedAt                                                                                 *time.Time
@@ -218,7 +219,7 @@ type resolvedAPIKeyFields struct {
 
 func buildResolvedAPIKey(fields resolvedAPIKeyFields) (apikey.Resolved, error) {
 	if fields.resolvedAt.IsZero() || fields.digestAlgorithm != apikey.DigestAlgorithmHMACSHA256V1 ||
-		len(fields.digestRaw) != sha256.Size {
+		len(fields.digestRaw) != sha256.Size || !apikey.Access(fields.access).IsValid() {
 		return apikey.Resolved{}, ErrAPIKeyEvidence
 	}
 	keyID, err := apikey.ParseID(fields.apiKeyPublicID)
@@ -280,7 +281,8 @@ func buildAPIKeySession(fields resolvedAPIKeyFields, keyID apikey.ID) (accountse
 	}
 	session, err := accountsession.NewSession(accountsession.Params{
 		ID: sessionID, Kind: accountsession.KindAPIKey, APIKeyID: publicid.ID(keyID),
-		DeploymentID: deploymentID, PrincipalID: principalID, IdentitySubjectID: subjectID,
+		APIKeyMayWrite: apikey.Access(fields.access) == apikey.AccessReadWrite,
+		DeploymentID:   deploymentID, PrincipalID: principalID, IdentitySubjectID: subjectID,
 		LoginWorkspaceID: workspaceID, HasLoginWorkspace: true,
 		AuthenticationTime: fields.authenticationTime, ACR: acrValue, AMR: fields.amr,
 		Version: fields.sessionVersion, PrincipalAuthorityGeneration: fields.principalGeneration,

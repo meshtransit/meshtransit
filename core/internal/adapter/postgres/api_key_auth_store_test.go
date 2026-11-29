@@ -28,7 +28,7 @@ func TestAPIKeyAuthStoreResolvesAndTouchesUsage(t *testing.T) {
 			"01890f00-0000-7000-8000-000000000011", "01890f00-0000-7000-8000-000000000711",
 			"01890f00-0000-7000-8000-000000000101", now.Add(-time.Minute), &acr, []string{"pwd"},
 			int64(1), int64(1), int64(1), int64(1), int64(7), exp, exp,
-			keyID.String(), apikey.DigestAlgorithmHMACSHA256V1, "k1", digestRaw, &lastUsed, now,
+			keyID.String(), apikey.DigestAlgorithmHMACSHA256V1, "k1", digestRaw, &lastUsed, "read", now,
 		}},
 	}
 	store, err := newAPIKeyAuthStore(
@@ -44,7 +44,7 @@ func TestAPIKeyAuthStoreResolvesAndTouchesUsage(t *testing.T) {
 		t.Fatalf("ResolveAPIKey() = (%+v, %t, %v), want found", resolved, found, err)
 	}
 	gotKeyID, isKey := resolved.Session.APIKeyID()
-	if !resolved.Session.IsAPIKey() || !isKey || gotKeyID != publicid.ID(keyID) ||
+	if !resolved.Session.IsAPIKey() || !isKey || gotKeyID != publicid.ID(keyID) || resolved.Session.APIKeyMayWrite() ||
 		resolved.Digest.KeyID().String() != "k1" || resolved.LastUsedAt == nil ||
 		!resolved.LastUsedAt.Equal(lastUsed) || !resolved.ResolvedAt.Equal(now) {
 		t.Fatalf("unexpected resolved payload: %+v", resolved)

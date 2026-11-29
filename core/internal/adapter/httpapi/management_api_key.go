@@ -31,6 +31,7 @@ type APIKeyAuthenticator interface {
 type apiKeyAllowlistRule struct {
 	method   string
 	segments []string
+	write    bool
 }
 
 // APIKeyAllowlist matches HTTP requests against operations explicitly marked
@@ -57,7 +58,7 @@ func NewAPIKeyAllowlist(operations []openapi.APIKeyOperation) (*APIKeyAllowlist,
 				return nil, ErrInvalidManagementHandler
 			}
 		}
-		rules = append(rules, apiKeyAllowlistRule{method: op.Method, segments: segments})
+		rules = append(rules, apiKeyAllowlistRule{method: op.Method, segments: segments, write: op.Write})
 	}
 	return &APIKeyAllowlist{rules: rules}, nil
 }
@@ -74,14 +75,20 @@ func defaultAPIKeyAllowlist() (*APIKeyAllowlist, error) {
 // marked contract operation. Rejects dot-segments, empty segments, and encoded
 // path separators or traversal sequences.
 func (allowlist *APIKeyAllowlist) Allows(method, escapedPath string) bool {
+	allowed, _ := allowlist.Lookup(method, escapedPath)
+	return allowed
+}
+
+// Lookup is Allows that also reports whether the matched operation writes.
+func (allowlist *APIKeyAllowlist) Lookup(method, escapedPath string) (allowed, write bool) {
 	if allowlist == nil || len(allowlist.rules) == 0 || method == "" ||
 		!strings.HasPrefix(escapedPath, "/") || containsUnsafePathEncoding(escapedPath) {
-		return false
+		return false, false
 	}
 	segments := strings.Split(strings.TrimPrefix(escapedPath, "/"), "/")
 	for _, segment := range segments {
 		if segment == "" || segment == "." || segment == ".." {
-			return false
+			return false, false
 		}
 	}
 	for _, rule := range allowlist.rules {
@@ -89,10 +96,10 @@ func (allowlist *APIKeyAllowlist) Allows(method, escapedPath string) bool {
 			continue
 		}
 		if matchAllowlistSegments(rule.segments, segments) {
-			return true
+			return true, rule.write
 		}
 	}
-	return false
+	return false, false
 }
 
 func containsUnsafePathEncoding(escapedPath string) bool {
@@ -236,11 +243,18 @@ func (handler *ManagementHandler) enforceAPIKeyAdmission(
 			Message: "the requested resource is unavailable",
 		}
 	}
-	if !wsScope || !hasValidWorkspace || pathWorkspaceID != loginWorkspaceID ||
-		!handler.apiKeyAllowlist.Allows(request.Method, escapedPath) {
+	allowed, write := handler.apiKeyAllowlist.Lookup(request.Method, escapedPath)
+	if !wsScope || !hasValidWorkspace || pathWorkspaceID != loginWorkspaceID || !allowed {
 		return &managementError{
 			Status: http.StatusForbidden, Code: "api_key_not_allowed",
 			Message: "API keys are not allowed for this operation",
+		}
+	}
+	// A key made to read only never changes anything; SQL refuses it again.
+	if write && !session.APIKeyMayWrite() {
+		return &managementError{
+			Status: http.StatusForbidden, Code: "api_key_read_only",
+			Message: "this API key may only read",
 		}
 	}
 	return nil

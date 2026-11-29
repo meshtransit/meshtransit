@@ -18,7 +18,6 @@ import (
 type managementStub struct {
 	created              []apikey.NewKeyRecord
 	createErr, revokeErr error
-	replayed             *apikey.Key
 	reads                int
 	revokes              []apikey.RevokeRequest
 	listed               []apikey.ListRequest
@@ -32,15 +31,8 @@ func (stub *managementStub) CreateKey(_ context.Context, _ accountsession.Sessio
 	}
 	created := time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)
 	return apikey.Key{ID: record.KeyID, WorkspaceID: record.WorkspaceID, Name: record.Name, CreatedAt: created,
-		ExpiresAt: created.Add(time.Duration(record.LifetimeDays) * 24 * time.Hour), State: apikey.StateActive}, nil
-}
-
-func (stub *managementStub) ReadKeyByStepUp(context.Context, accountsession.Session, workspace.ID,
-	publicid.ID) (apikey.Key, bool, error) {
-	if stub.replayed == nil {
-		return apikey.Key{}, false, nil
-	}
-	return *stub.replayed, true, nil
+		ExpiresAt: created.Add(time.Duration(record.LifetimeDays) * 24 * time.Hour), State: apikey.StateActive,
+		Access: record.Access}, nil
 }
 
 func (stub *managementStub) ListKeys(_ context.Context, _ accountsession.Session, request apikey.ListRequest,
@@ -69,7 +61,6 @@ func (stub *managementStub) RevokeKey(_ context.Context, _ accountsession.Sessio
 
 var (
 	managementWorkspace, _ = workspace.ParseID("01890f00-0000-7000-8000-000000000101")
-	managementStepUp, _    = publicid.Parse("01890f00-0000-7000-8000-000000000f01")
 	managementCorrelation  = mustPublicID("01890f00-0000-7000-8000-000000000f02")
 )
 
@@ -115,8 +106,8 @@ func newTestManager(t *testing.T, stub *managementStub) *apikey.Manager {
 }
 
 func createRequest(name string, days int) apikey.CreateRequest {
-	return apikey.CreateRequest{WorkspaceID: managementWorkspace, StepUpID: managementStepUp, Name: name,
-		LifetimeDays: days, CorrelationID: managementCorrelation}
+	return apikey.CreateRequest{WorkspaceID: managementWorkspace, Name: name,
+		LifetimeDays: days, Access: apikey.AccessRead, CorrelationID: managementCorrelation}
 }
 
 func TestNormalizeName(t *testing.T) {
@@ -139,7 +130,7 @@ func TestManagerCreateShowsTheTokenOnce(t *testing.T) {
 	t.Parallel()
 	stub := &managementStub{}
 	created, err := newTestManager(t, stub).Create(t.Context(), humanSession(t), createRequest(" ci ", 90))
-	if err != nil || created.Replayed || !created.Token.IsValid() || len(stub.created) != 1 {
+	if err != nil || !created.Token.IsValid() || len(stub.created) != 1 {
 		t.Fatalf("Create() = %+v, %v (store calls %d)", created, err, len(stub.created))
 	}
 	record := stub.created[0]
@@ -173,34 +164,6 @@ func TestManagerCreateRefusals(t *testing.T) {
 	disabled, _ := apikey.NewManager(&managementStub{}, nil)
 	if _, err := disabled.Create(t.Context(), humanSession(t), createRequest("ci", 90)); !errors.Is(err, apikey.ErrDisabled) {
 		t.Errorf("Create() without a keyring error = %v, want ErrDisabled", err)
-	}
-}
-
-func TestManagerCreateReplay(t *testing.T) {
-	t.Parallel()
-	created := time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)
-	existing := apikey.Key{Name: "ci", CreatedAt: created, ExpiresAt: created.Add(90 * 24 * time.Hour),
-		State: apikey.StateActive}
-	for _, test := range []struct {
-		name     string
-		replayed *apikey.Key
-		request  apikey.CreateRequest
-		want     error
-	}{
-		{"same request", &existing, createRequest("ci", 90), nil},
-		{"other name", &existing, createRequest("cd", 90), apikey.ErrReplayConflict},
-		{"other lifetime", &existing, createRequest("ci", 30), apikey.ErrReplayConflict},
-		{"grant made nothing", nil, createRequest("ci", 90), apikey.ErrReauthenticationRequired},
-	} {
-		stub := &managementStub{createErr: apikey.ErrReauthenticationRequired, replayed: test.replayed}
-		result, err := newTestManager(t, stub).Create(t.Context(), humanSession(t), test.request)
-		if !errors.Is(err, test.want) {
-			t.Errorf("%s: error = %v, want %v", test.name, err, test.want)
-			continue
-		}
-		if err == nil && (!result.Replayed || result.Token.IsValid() || result.Key.Name != "ci") {
-			t.Errorf("%s: replay = %+v, want metadata only", test.name, result)
-		}
 	}
 }
 

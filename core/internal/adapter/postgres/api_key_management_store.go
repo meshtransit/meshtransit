@@ -18,14 +18,12 @@ import (
 )
 
 const (
-	createAPIKeySQL = `SELECT mesh_ops.create_api_key_v2(` + sessionArguments + `,
- $10::UUID,$11::UUID,$12::UUID,$13::UUID,$14::TEXT,$15::TIMESTAMPTZ,$16::TEXT,$17::TEXT,$18::BYTEA,$19::UUID)::TEXT`
-	readAPIKeyByStepUpSQL = `SELECT mesh_ops.read_api_key_by_step_up_v1(` + sessionArguments + `,
- $10::UUID,$11::UUID)::TEXT`
-	listAPIKeysSQL = `SELECT mesh_ops.list_api_keys_v1(` + sessionArguments + `,
+	createAPIKeySQL = `SELECT mesh_ops.create_api_key_v3(` + sessionArguments + `,
+ $10::UUID,$11::UUID,$12::UUID,$13::TEXT,$14::TIMESTAMPTZ,$15::TEXT,$16::TEXT,$17::BYTEA,$18::UUID,$19::TEXT)::TEXT`
+	listAPIKeysSQL = `SELECT mesh_ops.list_api_keys_v2(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::TIMESTAMPTZ,$13::UUID,$14::INTEGER)::TEXT`
-	readAPIKeySQL   = `SELECT mesh_ops.read_api_key_v1(` + sessionArguments + `,$10::UUID,$11::UUID)::TEXT`
-	revokeAPIKeySQL = `SELECT mesh_ops.revoke_api_key_v1(` + sessionArguments + `,
+	readAPIKeySQL   = `SELECT mesh_ops.read_api_key_v2(` + sessionArguments + `,$10::UUID,$11::UUID)::TEXT`
+	revokeAPIKeySQL = `SELECT mesh_ops.revoke_api_key_v2(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::UUID,$13::UUID)::TEXT`
 	apiKeyAuditKind = "api_key"
 	// SQL bounds a key's life with calendar intervals in the session time
@@ -111,8 +109,6 @@ func apiKeyDatabaseError(err error) error {
 			return apikey.ErrNotFound
 		case "MTM02":
 			return apikey.ErrForbidden
-		case "MTA20":
-			return apikey.ErrReauthenticationRequired
 		case "MTA21":
 			return apikey.ErrLimitReached
 		case "MTA22":
@@ -143,9 +139,9 @@ func (store *APIKeyManagementStore) CreateKey(ctx context.Context, session accou
 		expiresAt := now.Add(time.Duration(record.LifetimeDays) * 24 * time.Hour)
 		var encoded string
 		if err := tx.QueryRow(ctx, createAPIKeySQL, append(sessionQueryArguments(session),
-			record.WorkspaceID.String(), record.StepUpID.String(), record.KeyID.String(),
+			record.WorkspaceID.String(), record.KeyID.String(),
 			record.KeySessionID.String(), record.Name, expiresAt, record.Digest.Algorithm(),
-			record.Digest.KeyID().String(), digest[:], changeID.String())...).Scan(&encoded); err != nil {
+			record.Digest.KeyID().String(), digest[:], changeID.String(), string(record.Access))...).Scan(&encoded); err != nil {
 			return false, apiKeyDatabaseError(err)
 		}
 		var result struct {
@@ -155,7 +151,7 @@ func (store *APIKeyManagementStore) CreateKey(ctx context.Context, session accou
 			return false, corruptAPIKey(err)
 		}
 		key, err := result.Key.key()
-		if err != nil || key.ID != record.KeyID || key.WorkspaceID != record.WorkspaceID {
+		if err != nil || key.ID != record.KeyID || key.WorkspaceID != record.WorkspaceID || key.Access != record.Access {
 			return false, corruptAPIKey(err)
 		}
 		created = key
@@ -165,43 +161,13 @@ func (store *APIKeyManagementStore) CreateKey(ctx context.Context, session accou
 		}
 		event.payload = apiKeyChangePayload{WorkspaceID: key.WorkspaceID.String(), SessionID: session.ID().String(),
 			KeyID: key.ID.String(), Name: key.Name, ExpiresAt: key.ExpiresAt.UTC().Format(time.RFC3339Nano),
-			StepUpID: record.StepUpID.String()}
+			Access: string(key.Access)}
 		if err := appendWorkspaceCatalogEvent(ctx, tx, key.WorkspaceID, event); err != nil {
 			return false, errors.Join(apikey.ErrUnavailable, err)
 		}
 		return true, nil
 	})
 	return created, err
-}
-
-// ReadKeyByStepUp returns the key a consumed step-up grant of this Session
-// created, if any.
-func (store *APIKeyManagementStore) ReadKeyByStepUp(ctx context.Context, session accountsession.Session,
-	workspaceID workspace.ID, stepUpID publicid.ID) (apikey.Key, bool, error) {
-	var found *apikey.Key
-	err := store.transact(ctx, func(tx accountSessionTransaction, _ time.Time) (bool, error) {
-		var encoded *string
-		if err := tx.QueryRow(ctx, readAPIKeyByStepUpSQL, append(sessionQueryArguments(session),
-			workspaceID.String(), stepUpID.String())...).Scan(&encoded); err != nil {
-			return false, apiKeyDatabaseError(err)
-		}
-		if encoded == nil {
-			return false, nil
-		}
-		key, err := decodeSingleAPIKey(*encoded)
-		if err != nil {
-			return false, err
-		}
-		if key.WorkspaceID != workspaceID || key.PrincipalID != session.PrincipalID() {
-			return false, corruptAPIKey(nil)
-		}
-		found = &key
-		return false, nil
-	})
-	if err != nil || found == nil {
-		return apikey.Key{}, false, err
-	}
-	return *found, true, nil
 }
 
 // ReadKey returns one of the Session's person's keys.
@@ -325,7 +291,7 @@ type apiKeyChangePayload struct {
 	KeyID       string            `json:"key_id"`
 	Name        string            `json:"name"`
 	ExpiresAt   string            `json:"expires_at,omitempty"`
-	StepUpID    string            `json:"step_up_id,omitempty"`
+	Access      string            `json:"access,omitempty"`
 	RevokedBy   string            `json:"revoked_by,omitempty"`
 	Authority   *catalogAuthority `json:"authority,omitempty"`
 }
@@ -363,7 +329,8 @@ func apiKeySemanticHash(key apikey.Key) ([32]byte, error) {
 	return sha256.Sum256(encoded), nil
 }
 
-// apiKeyDocument is mesh_ops.api_key_document_internal_v1 (schema 322).
+// apiKeyDocument is mesh_ops.api_key_document_internal_v1 (schema 322) with
+// the access the v2 answers add (schema 329).
 type apiKeyDocument struct {
 	ID          string     `json:"id"`
 	SessionID   string     `json:"session_id"`
@@ -376,6 +343,7 @@ type apiKeyDocument struct {
 	EndedAt     *time.Time `json:"ended_at"`
 	EndReason   *string    `json:"end_reason"`
 	State       string     `json:"state"`
+	Access      string     `json:"access"`
 }
 
 type apiKeyRevokeResult struct {
@@ -391,7 +359,8 @@ func (document apiKeyDocument) key() (apikey.Key, error) {
 	workspaceID, workspaceErr := workspace.ParseID(document.WorkspaceID)
 	principalID, principalErr := identity.ParsePrincipalID(document.PrincipalID)
 	state := apikey.State(document.State)
-	if idErr != nil || workspaceErr != nil || principalErr != nil || document.Name == "" ||
+	access := apikey.Access(document.Access)
+	if idErr != nil || workspaceErr != nil || principalErr != nil || document.Name == "" || !access.IsValid() ||
 		document.CreatedAt.IsZero() || !document.ExpiresAt.After(document.CreatedAt) ||
 		(state != apikey.StateActive && state != apikey.StateExpired && state != apikey.StateRevoked) {
 		return apikey.Key{}, corruptAPIKey(nil)
@@ -399,7 +368,7 @@ func (document apiKeyDocument) key() (apikey.Key, error) {
 	key := apikey.Key{
 		ID: id, WorkspaceID: workspaceID, PrincipalID: principalID, Name: document.Name,
 		CreatedAt: document.CreatedAt, ExpiresAt: document.ExpiresAt, LastUsedAt: document.LastUsedAt,
-		EndedAt: document.EndedAt, State: state,
+		EndedAt: document.EndedAt, State: state, Access: access,
 	}
 	if document.EndReason != nil {
 		key.EndReason = *document.EndReason
