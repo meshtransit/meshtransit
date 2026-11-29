@@ -278,3 +278,31 @@ func assertAPIKeySweepRecordsEmptyPass(ctx context.Context, t *testing.T, admin 
 		t.Fatalf("an empty lapse pass was not kept: %v, %v", next, err)
 	}
 }
+
+// assertLiveKeysByDigestKey (schema 336): live keys grouped by digest key,
+// in this Deployment only, expired keys left out.
+func assertLiveKeysByDigestKey(ctx context.Context, t *testing.T, admin *pgx.Conn) {
+	t.Helper()
+	var installation string
+	if err := admin.QueryRow(ctx, `SELECT installation_public_id::TEXT FROM mesh.deployment ORDER BY id LIMIT 1`).
+		Scan(&installation); err != nil {
+		t.Fatal(err)
+	}
+	var grouped, direct int64
+	if err := admin.QueryRow(ctx, `SELECT COALESCE(sum(live), 0)::BIGINT
+FROM mesh_ops.count_live_api_keys_by_digest_key_v1($1::UUID)`, installation).Scan(&grouped); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT mesh_ops.count_live_api_keys_v1($1::UUID)`, installation).
+		Scan(&direct); err != nil {
+		t.Fatal(err)
+	}
+	if grouped != direct {
+		t.Fatalf("live keys by digest key sum to %d, the total is %d", grouped, direct)
+	}
+	var other int64
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM mesh_ops.count_live_api_keys_by_digest_key_v1(
+    '01890f00-0000-7000-8000-00000000dead'::UUID)`).Scan(&other); err != nil || other != 0 {
+		t.Fatalf("another Deployment's keys counted: %d, %v", other, err)
+	}
+}

@@ -769,6 +769,7 @@ func Catalog() []Migration {
 		newMigration(334, "The API resolves the 12-digit Workspace and Network IDs", tenantDisplayCodeLookupSQL),
 		newMigration(335, "The API key sweep checks for lapsed keys every five minutes once none were found",
 			apiKeySweepLapseIntervalSQL),
+		newMigration(336, "Live API keys counted by the digest key that verifies them", apiKeyCountByDigestKeySQL),
 	}
 }
 
@@ -1553,3 +1554,6 @@ var tenantDisplayCodeLookupSQL string
 
 //go:embed 000335_api_key_sweep_lapse_interval.up.sql
 var apiKeySweepLapseIntervalSQL string
+
+//go:embed 000336_api_key_count_by_digest_key.up.sql
+var apiKeyCountByDigestKeySQL string

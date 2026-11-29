@@ -54,3 +54,38 @@ func (store *APIKeyCountStore) CountLive(ctx context.Context, installation deplo
 	}
 	return count, nil
 }
+
+// maxDigestKeyCounts bounds the per-key answer (schema 336).
+const maxDigestKeyCounts = 128
+
+// CountLiveByDigestKey reads the live keys per digest key ID (schema 336).
+func (store *APIKeyCountStore) CountLiveByDigestKey(ctx context.Context, installation deployment.ID) (
+	_ map[string]int64, resultErr error) {
+	if ctx == nil || store == nil || store.database == nil || !installation.IsValid() {
+		return nil, ErrAPIKeyCount
+	}
+	transaction, err := store.database.Begin(ctx, true)
+	if err != nil || transaction == nil {
+		return nil, errors.Join(ErrAPIKeyCount, err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rollbackOutboxTransaction(transaction)) }()
+	timeout := postgresTimeout(apiKeyCountTimeout)
+	if err := transaction.Exec(ctx, configureAuthTransactionSQL, timeout, "2000", timeout); err != nil {
+		return nil, errors.Join(ErrAPIKeyCount, err)
+	}
+	var document string
+	if err := transaction.QueryRow(ctx, `SELECT COALESCE(pg_catalog.jsonb_object_agg(digest_key_id, live), '{}')::TEXT
+FROM mesh_ops.count_live_api_keys_by_digest_key_v1($1::UUID)`, installation.String()).Scan(&document); err != nil {
+		return nil, errors.Join(ErrAPIKeyCount, err)
+	}
+	counts := map[string]int64{}
+	if err := decodeIdentityCatalogJSON([]byte(document), &counts); err != nil || len(counts) > maxDigestKeyCounts {
+		return nil, ErrAPIKeyCount
+	}
+	for keyID, count := range counts {
+		if keyID == "" || len(keyID) > 128 || count < 0 {
+			return nil, ErrAPIKeyCount
+		}
+	}
+	return counts, nil
+}

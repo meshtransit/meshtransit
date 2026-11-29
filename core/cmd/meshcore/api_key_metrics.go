@@ -22,8 +22,15 @@ var liveAPIKeysDesc = prometheus.NewDesc("meshtransit_api_keys_active",
 	"Live personal API keys of the Deployment, read at most every 15 s. Every worker replica reports the "+
 		"same Deployment-wide value: aggregate with max().", nil, nil)
 
+var liveAPIKeysByDigestKeyDesc = prometheus.NewDesc("meshtransit_api_keys_active_by_digest_key",
+	"Live personal API keys per digest key ID that verifies them (TD-OPS-38). A key ID with no series while "+
+		"meshtransit_api_keys_active is present verifies no live key: it may leave the keyring. Same refresh "+
+		"and aggregation as meshtransit_api_keys_active.",
+	[]string{"digest_key_id"}, nil)
+
 type liveAPIKeyCounter interface {
 	CountLive(context.Context, deployment.ID) (int64, error)
+	CountLiveByDigestKey(context.Context, deployment.ID) (map[string]int64, error)
 }
 
 // liveAPIKeyGauge reads the live key count when scraped, at most every 15 s;
@@ -37,6 +44,7 @@ type liveAPIKeyGauge struct {
 	mu         sync.Mutex
 	readAt     time.Time
 	value      int64
+	byKey      map[string]int64
 	known      bool
 	refreshing bool
 }
@@ -52,15 +60,22 @@ func composeLiveAPIKeyGauge(deploymentID deployment.ID, pool *postgresadapter.Po
 	return &liveAPIKeyGauge{counter: store, deployment: deploymentID, now: time.Now}, nil
 }
 
-func (gauge *liveAPIKeyGauge) Describe(descs chan<- *prometheus.Desc) { descs <- liveAPIKeysDesc }
+func (gauge *liveAPIKeyGauge) Describe(descs chan<- *prometheus.Desc) {
+	descs <- liveAPIKeysDesc
+	descs <- liveAPIKeysByDigestKeyDesc
+}
 
 func (gauge *liveAPIKeyGauge) Collect(metrics chan<- prometheus.Metric) {
 	gauge.refresh()
 	gauge.mu.Lock()
-	value, known := gauge.value, gauge.known
+	value, byKey, known := gauge.value, gauge.byKey, gauge.known
 	gauge.mu.Unlock()
-	if known {
-		metrics <- prometheus.MustNewConstMetric(liveAPIKeysDesc, prometheus.GaugeValue, float64(value))
+	if !known {
+		return
+	}
+	metrics <- prometheus.MustNewConstMetric(liveAPIKeysDesc, prometheus.GaugeValue, float64(value))
+	for keyID, count := range byKey {
+		metrics <- prometheus.MustNewConstMetric(liveAPIKeysByDigestKeyDesc, prometheus.GaugeValue, float64(count), keyID)
 	}
 }
 
@@ -77,12 +92,18 @@ func (gauge *liveAPIKeyGauge) refresh() {
 	gauge.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), liveAPIKeyTimeout)
 	count, err := gauge.counter.CountLive(ctx, gauge.deployment)
+	// A second read, in its own transaction: the per-key counts may differ
+	// from the total by keys made or ended between the two.
+	var byKey map[string]int64
+	if err == nil {
+		byKey, err = gauge.counter.CountLiveByDigestKey(ctx, gauge.deployment)
+	}
 	cancel()
 	gauge.mu.Lock()
 	defer gauge.mu.Unlock()
 	gauge.refreshing, gauge.readAt = false, now
 	// A failed read stops the export rather than repeat an old value.
-	gauge.value, gauge.known = count, err == nil
+	gauge.value, gauge.byKey, gauge.known = count, byKey, err == nil
 }
 
 // workerDeploymentID is the Deployment a worker process serves, from any of

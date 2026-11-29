@@ -117,6 +117,7 @@ corrected by half its round trip, which bounds its error:
 | `meshtransit_postgres_clock_skew_round_trip_seconds` | Round trip of that sample; the skew is accurate to half of it |
 | `meshtransit_postgres_clock_skew_sampled_timestamp_seconds` | When that sample was taken, by this host's clock |
 | `meshtransit_api_keys_active` | Live personal API keys of the Deployment (worker, read at most every 15 s; every replica reports the same value, aggregate with `max()`). Absent while the last read failed |
+| `meshtransit_api_keys_active_by_digest_key{digest_key_id}` | Live personal API keys per digest key that verifies them, from the same refresh. A key ID without a series while the total is present verifies no live key and may leave the keyring. Absent while the last read failed |
 | `meshtransit_postgres_clock_skew_samples_total{result}` | Samples by `success` or `error` |
 
 A sample further than one second from the database logs a warning with

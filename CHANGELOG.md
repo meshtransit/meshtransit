@@ -5,6 +5,9 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (schema 336, TD-OPS-38): `meshtransit_api_keys_active_by_digest_key`
+  counts live API keys per digest key ID, so an operator sees when a retired
+  digest key verifies no live key and can leave the keyring.
 - core (schema 335, TD-CORE-170): the API key sweep checks every live key for
   a lapse only every five minutes once a full pass found none; expired keys
   are still ended at every poll. The worker now commits a step that changed
