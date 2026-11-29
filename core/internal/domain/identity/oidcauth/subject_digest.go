@@ -126,6 +126,29 @@ func (ring *SubjectKeyring) Digests(route Route, identity ExternalIdentity) ([]S
 	return append(result, previous), nil
 }
 
+// SubjectDigestsFor prepares the active then previous digests of a subject
+// the route's provider issued, without token evidence: for a change the
+// provider reports about one of its subjects (a password reset in the
+// broker). It grants nothing; the caller authenticated the report.
+func (ring *SubjectKeyring) SubjectDigestsFor(route Route, subject string) ([]SubjectDigest, error) {
+	if !ring.isValid() || !route.IsValid() || !validOpaqueIdentity(subject, 255) {
+		return nil, ErrSubjectResolutionRejected
+	}
+	keys := []SubjectKey{ring.active}
+	if ring.hasPrevious {
+		keys = append(keys, ring.previous)
+	}
+	digests := make([]SubjectDigest, 0, len(keys))
+	for _, key := range keys {
+		digest, err := digestSubjectNamespace(key, route.DeploymentID(), route.ProviderID(), route.Issuer(), subject)
+		if err != nil {
+			return nil, err
+		}
+		digests = append(digests, digest)
+	}
+	return digests, nil
+}
+
 // NewSubjectMigrationDigest derives one stable binding for an explicitly
 // approved offline identity migration. It uses the same exact namespace as
 // the authenticated login path without manufacturing token evidence.

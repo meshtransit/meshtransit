@@ -538,6 +538,7 @@ func TestPostgreSQLMigrations(t *testing.T) {
 	assertPostgreSQLKubernetesClusters(ctx, t, adminConnection, runtimeConnection, runtimePool, workerPool,
 		workerConnection)
 	assertPostgreSQLAccountSessionRevocation(ctx, t, adminConnection, runtimePool, migrationConfig)
+	assertPostgreSQLCredentialChange(ctx, t, adminConnection, runtimePool)
 	assertPostgreSQLInvitations(ctx, t, adminConnection, runtimePool)
 	// After the tests that need four active Devices: it revokes one.
 	assertPostgreSQLPolicyInactiveDevice(ctx, t, adminConnection, runtimePool, workerPool)

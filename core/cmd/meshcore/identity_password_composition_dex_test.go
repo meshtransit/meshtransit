@@ -115,6 +115,10 @@ func passwordConnectorSettings(t *testing.T, base map[string]string, directory, 
 	}
 	settings := maps.Clone(base)
 	settings["MESHTRANSIT_IDENTITY_CONNECTORS_FILE"] = connectors
+	settings["MESHTRANSIT_IDENTITY_CORE_EVENTS_URL"] = "http://meshtransit-api.meshtransit-system.svc:8081"
+	settings["MESHTRANSIT_IDENTITY_CORE_EVENTS_DEPLOYMENT"] = "01890f00-0000-7000-8000-000000000001"
+	settings["MESHTRANSIT_IDENTITY_CORE_EVENTS_KEY_ID"] = "events-1"
+	settings["MESHTRANSIT_IDENTITY_CORE_EVENTS_KEY_FILE"] = files["mail"] + "-events"
 	return settings
 }
 

@@ -33,3 +33,14 @@ func TestAuthTransactionCommitClassificationUsesDomainUnknownSeam(t *testing.T) 
 		})
 	}
 }
+
+// A Session refused by the credential guard (schema 338) is a rejection the
+// person answers by signing in again, never an outage.
+func TestAuthTransactionCredentialsChangedClassification(t *testing.T) {
+	t.Parallel()
+	err := classifyAuthTransactionDatabaseError(context.Background(), &pgconn.PgError{Code: "MTC10"})
+	if !errors.Is(err, oidcauth.ErrIssueCredentialsChanged) || !errors.Is(err, ErrAuthTransactionCredentialsChanged) ||
+		errors.Is(err, ErrAuthTransactionRetryable) {
+		t.Fatalf("MTC10 classified as %v", err)
+	}
+}

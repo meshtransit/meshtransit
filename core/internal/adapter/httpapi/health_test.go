@@ -345,7 +345,7 @@ func newTestHealthHandler(t *testing.T, state *app.RuntimeState) http.Handler {
 	if err != nil {
 		t.Fatalf("newOperatorMetrics() error = %v", err)
 	}
-	return newHealthHandler(state, discardLogger(), metrics, nil)
+	return newHealthHandler(state, discardLogger(), metrics, nil, nil)
 }
 
 func newRuntimeState(t *testing.T, roles ...app.Role) *app.RuntimeState {
@@ -413,7 +413,7 @@ func TestHealthServerMountsTheScaleRouteOnlyWhenGiven(t *testing.T) {
 		want    int
 	}{{scale, http.StatusOK}, {nil, http.StatusNotFound}} {
 		recorder := httptest.NewRecorder()
-		newHealthHandler(state, discardLogger(), metrics, test.handler).ServeHTTP(recorder,
+		newHealthHandler(state, discardLogger(), metrics, test.handler, nil).ServeHTTP(recorder,
 			httptest.NewRequestWithContext(t.Context(), http.MethodGet, scalePath, nil))
 		if recorder.Code != test.want {
 			t.Fatalf("GET %s = %d, want %d", scalePath, recorder.Code, test.want)

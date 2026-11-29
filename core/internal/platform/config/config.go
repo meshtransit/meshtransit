@@ -135,6 +135,9 @@ type Config struct {
 	// Signup enables self sign-up; it is accepted on api and all roles with
 	// the private login.
 	Signup *SignupConfig
+	// CredentialEvents receives the identity broker's credential changes;
+	// it is accepted on api and all roles with the private login.
+	CredentialEvents *CredentialEventsConfig
 	// Interchange is shown with the Private Interchange relay command; nil:
 	// the Console shows placeholders.
 	Interchange           *InterchangeConfig
@@ -436,12 +439,19 @@ func Load(lookup LookupFunc) (Config, error) {
 	}
 	// Password sign-in mails its links from the identity role, and needs mail.
 	passwordSignIn := identityConfig != nil && identityConfig.PasswordConnector != nil
-	coreMail := (role == app.RoleAll || role == app.RoleAPI) && privateLoginFile != nil
+	coreMail := coreMailRole(role, privateLoginFile != nil)
 	if mailConfig != nil && !coreMail && !passwordSignIn || mailConfig == nil && passwordSignIn {
 		return Config{}, settingError(envMailTransport)
 	}
 	if passwordSignIn {
 		identityConfig.Mail = mailConfig
+	}
+	credentialEventsConfig, err := loadCredentialEventsConfig(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	if credentialEventsConfig != nil && !coreMailRole(role, privateLoginFile != nil) {
+		return Config{}, settingError(envBrokerEventsKeysFile)
 	}
 	interchangeConfig, err := loadInterchangeConfig(lookup)
 	if err != nil {
@@ -517,6 +527,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		PrivateLogin:                privateLoginFile,
 		BrowserRegistration:         browserRegistration,
 		Mail:                        mailConfig,
+		CredentialEvents:            credentialEventsConfig,
 		Signup:                      signupConfig,
 		Interchange:                 interchangeConfig,
 		Identity:                    identityConfig,
@@ -571,4 +582,9 @@ func parseLogLevel(value string) (slog.Level, error) {
 	default:
 		return 0, ErrInvalid
 	}
+}
+
+// coreMailRole is a role that serves the Console API with the private login.
+func coreMailRole(role app.Role, privateLogin bool) bool {
+	return (role == app.RoleAll || role == app.RoleAPI) && privateLogin
 }

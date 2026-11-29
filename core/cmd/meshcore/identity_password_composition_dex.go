@@ -32,9 +32,10 @@ var errPasswordComposition = errors.New("password sign-in composition")
 // passwordComposition is what the broker adds for password sign-in; the zero
 // value means none.
 type passwordComposition struct {
-	pages http.Handler
-	codes dexbroker.PasswordCodes
-	mail  *passwordweb.MailWorker
+	pages  http.Handler
+	codes  dexbroker.PasswordCodes
+	mail   *passwordweb.MailWorker
+	events *passwordweb.EventWorker
 }
 
 func composePasswordSignIn(
@@ -74,8 +75,40 @@ func composePasswordSignIn(
 		clearPasswordOptions(options)
 		return passwordComposition{}, errors.Join(errPasswordComposition, err)
 	}
+	events, err := composeCredentialEventWorker(identity, store, logger)
+	if err != nil {
+		clearPasswordOptions(options)
+		return passwordComposition{}, err
+	}
 	return passwordComposition{pages: pages, codes: passwordCodes{store: store, digestKey: options.Keys.Digest},
-		mail: mail}, nil
+		mail: mail, events: events}, nil
+}
+
+// composeCredentialEventWorker builds the worker that tells Core about
+// password changes; its client talks to Core directly (no proxy).
+func composeCredentialEventWorker(identity config.IdentityConfig, store *meshpass.Store, logger *slog.Logger) (
+	*passwordweb.EventWorker, error) {
+	settings := identity.CoreEvents
+	if settings == nil {
+		return nil, errPasswordComposition
+	}
+	key, err := readPasswordKey(settings.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil,
+		TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second,
+		MaxResponseHeaderBytes: 16 * 1024, MaxIdleConns: 2},
+		// Never resend the signed request elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	worker, err := passwordweb.NewEventWorker(passwordweb.EventWorkerOptions{CoreURL: settings.URL,
+		Deployment: settings.Deployment, KeyID: settings.KeyID, Key: key, ConnectorID: identity.PasswordConnector.ID,
+		Store: store, Client: client, Logger: logger, Now: time.Now})
+	if err != nil {
+		clear(key)
+		return nil, errors.Join(errPasswordComposition, err)
+	}
+	return worker, nil
 }
 
 // passwordServiceOptions maps the connector onto the Dex service, every

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"meshtransit.net/core/internal/domain/identity/signin"
 )
 
 // V1-22: the login provider is Google or any OIDC provider
@@ -223,12 +225,7 @@ func valueOr(value, fallback string) string {
 // conn_id: 2}. Core keys Accounts by this subject, never by the upstream one
 // (TD-CORE-160). A test pins it against vectors Dex v2.45.1 produced.
 func dexSubject(upstreamSubject, connectorID string) string {
-	var message []byte
-	message = protowire.AppendTag(message, 1, protowire.BytesType)
-	message = protowire.AppendString(message, upstreamSubject)
-	message = protowire.AppendTag(message, 2, protowire.BytesType)
-	message = protowire.AppendString(message, connectorID)
-	return base64.RawURLEncoding.EncodeToString(message)
+	return signin.DexSubject(upstreamSubject, connectorID)
 }
 
 // isDexSubject reports a value that already is a Dex subject of the

@@ -683,6 +683,12 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 		t.Fatalf("a disabled account's reset link reads: %v", err)
 	}
 	mpSetAccountState(ctx, t, tx, registered.ID, "active")
+	// A login code issued before the reset is retired by it.
+	stale := meshpass.LoginCode{Digest: mpDigest("st-code-old"), AuthRequest: "req-old", ConnectorID: "password",
+		BindingDigest: mpDigest("st-browser")}
+	if err := store.IssueLoginCode(ctx, stale, registered.ID, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if id, err := store.CompleteReset(ctx, mpDigest("st-r"), registered.ID, now.Add(time.Minute),
 		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3", "pepper-1", now.Add(24*time.Hour)); err != nil ||
 		id != registered.ID {
@@ -691,6 +697,9 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	if _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
 		now.Add(2*time.Minute)); err != nil || found {
 		t.Fatalf("a spent reset link still reads: %v", err)
+	}
+	if _, ok, err := store.ConsumeLoginCode(ctx, stale, now.Add(2*time.Minute)); err != nil || ok {
+		t.Fatalf("a login code from before the reset was spent after it: %v", err)
 	}
 	events, err := store.ClaimCredentialEvents(ctx, now.Add(time.Hour), time.Minute, 10)
 	if err != nil || len(events) == 0 || len(events[0].EventID) != 36 {

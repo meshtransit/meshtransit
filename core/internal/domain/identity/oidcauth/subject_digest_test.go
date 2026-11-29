@@ -287,3 +287,26 @@ func subjectIdentityFixture(t *testing.T, issuer, subject string) ExternalIdenti
 	}
 	return evidence.identity
 }
+
+// A change the broker reports about a subject must name the very digests
+// that subject's sign-in gets, under every key of the window.
+func TestSubjectDigestsForMatchSignIn(t *testing.T) {
+	t.Parallel()
+	params := pendingParamsFixture(t)
+	identity := subjectIdentityFixture(t, params.Route.Issuer(), "CiRhYmMSCHBhc3N3b3Jk")
+	ring, err := NewSubjectKeyring(subjectKeyFixture(t, "subject-v2", 7), subjectKeyFixture(t, "subject-v1", 9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := ring.Digests(params.Route, identity)
+	if err != nil || len(signIn) != 2 {
+		t.Fatalf("sign-in digests: %v", err)
+	}
+	reported, err := ring.SubjectDigestsFor(params.Route, identity.Subject())
+	if err != nil || len(reported) != 2 || reported[0] != signIn[0] || reported[1] != signIn[1] {
+		t.Fatalf("reported digests differ from sign-in: %v", err)
+	}
+	if _, err := ring.SubjectDigestsFor(params.Route, ""); err == nil {
+		t.Fatal("an empty subject was accepted")
+	}
+}

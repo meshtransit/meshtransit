@@ -128,6 +128,8 @@ type privateIdentityFactory struct {
 	otherRoutes    []oidcauth.Route
 	connectors     *loginConnectorChecker
 	managementKeys managementCompositionKeys
+	// subjects digests the subjects of broker credential changes.
+	subjects *oidcauth.SubjectKeyring
 }
 
 func composePrivateIdentityFactory(
@@ -536,6 +538,7 @@ func composePrivateIdentityFactory(
 		managementKeys: managementCompositionKeys{
 			sessions: keys.sessions, idempotency: keys.idempotency, rateLimit: keys.rateLimit,
 		},
+		subjects: keys.subjects,
 	}
 	activePolicies, err := postgresadapter.NewActivePolicyStore(dependencies.Runtime, postgresadapter.PolicySimulationOptions(managementOptions))
 	if err != nil {

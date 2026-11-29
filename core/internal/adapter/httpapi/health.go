@@ -16,6 +16,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"meshtransit.net/core/internal/domain/identity/credentialchange"
 	"meshtransit.net/core/internal/domain/network/revisionworker"
 	"meshtransit.net/core/internal/platform/app"
 )
@@ -62,6 +63,9 @@ type HealthServerOptions struct {
 	// ScaleHandler, when set, answers GET /scale/v1/sessions for an
 	// autoscaler (control replicas).
 	ScaleHandler http.Handler
+	// CredentialEvents, when set, receives the identity broker's signed
+	// credential changes (api replicas; the operator port has no Ingress).
+	CredentialEvents http.Handler
 }
 
 // NewHealthServer constructs a bounded operator server without opening a listener.
@@ -79,7 +83,7 @@ func NewHealthServer(options HealthServerOptions) (*HealthServer, error) {
 		return nil, errors.Join(ErrInvalidHealthServer, err)
 	}
 
-	handler := newHealthHandler(options.State, options.Logger, metrics, options.ScaleHandler)
+	handler := newHealthHandler(options.State, options.Logger, metrics, options.ScaleHandler, options.CredentialEvents)
 	listenConfig := &net.ListenConfig{}
 	return &HealthServer{
 		address: options.Address,
@@ -224,7 +228,7 @@ type healthHandler struct {
 }
 
 func newHealthHandler(state healthState, logger *slog.Logger, metrics *operatorMetrics,
-	scale http.Handler) http.Handler {
+	scale, credentialEvents http.Handler) http.Handler {
 	handler := &healthHandler{
 		state:  state,
 		logger: logger,
@@ -237,6 +241,9 @@ func newHealthHandler(state healthState, logger *slog.Logger, metrics *operatorM
 	handler.mux.Handle("GET /metrics", metrics.handler)
 	if scale != nil {
 		handler.mux.Handle("GET "+scalePath, scale)
+	}
+	if credentialEvents != nil {
+		handler.mux.Handle(credentialchange.Path, credentialEvents)
 	}
 	return metrics.instrument(handler)
 }

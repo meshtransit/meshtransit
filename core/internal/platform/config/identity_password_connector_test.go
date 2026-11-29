@@ -98,7 +98,7 @@ func TestIdentityRoleNeedsMailForPasswordSignIn(t *testing.T) {
 	}
 	mail := map[string]string{envMailTransport: "smtp", envMailFrom: "no-reply@example.com",
 		envMailSMTPHost: "smtp.example.com", envMailSMTPPort: "587", envMailSMTPTLS: "starttls"}
-	withConnector := validIdentityProcessValues(map[string]string{envIdentityConnectorsFile: file})
+	withConnector := validIdentityProcessValues(coreEventsSettings(map[string]string{envIdentityConnectorsFile: file}))
 	if _, err := Load(mapLookup(withConnector)); err == nil {
 		t.Fatal("password sign-in without mail accepted")
 	}
@@ -122,11 +122,52 @@ func TestPasswordSignInNeedsTwoConnections(t *testing.T) {
 	if err := os.WriteFile(file, []byte(passwordFile(validPasswordEntry)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	values := validIdentityProcessValues(map[string]string{envIdentityConnectorsFile: file,
+	values := validIdentityProcessValues(coreEventsSettings(map[string]string{envIdentityConnectorsFile: file,
 		envIdentityPostgreSQLMaxOpenConnections: "1", envIdentityPostgreSQLMaxIdleConnections: "1",
 		envMailTransport: "smtp", envMailFrom: "no-reply@example.com", envMailSMTPHost: "smtp.example.com",
-		envMailSMTPPort: "587", envMailSMTPTLS: "starttls"})
+		envMailSMTPPort: "587", envMailSMTPTLS: "starttls"}))
 	if _, err := Load(mapLookup(values)); err == nil {
 		t.Fatal("one identity database connection accepted with password sign-in")
+	}
+}
+
+// coreEventsSettings adds the broker's Core-events settings, which password
+// sign-in requires.
+func coreEventsSettings(values map[string]string) map[string]string {
+	values[envIdentityCoreEventsURL] = "http://meshtransit-api.meshtransit-system.svc:8081"
+	values[envIdentityCoreEventsDeployment] = "01890f00-0000-7000-8000-000000000001"
+	values[envIdentityCoreEventsKeyID] = "events-1"
+	values[envIdentityCoreEventsKeyFile] = "/run/secrets/core-events-key"
+	return values
+}
+
+func TestPasswordSignInNeedsCoreEvents(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "connectors.json")
+	if err := os.WriteFile(file, []byte(passwordFile(validPasswordEntry)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mail := map[string]string{envIdentityConnectorsFile: file, envMailTransport: "smtp",
+		envMailFrom: "no-reply@example.com", envMailSMTPHost: "smtp.example.com", envMailSMTPPort: "587",
+		envMailSMTPTLS: "starttls"}
+	if _, err := Load(mapLookup(validIdentityProcessValues(mail))); err == nil {
+		t.Fatal("password sign-in without Core events accepted")
+	}
+	loaded, err := Load(mapLookup(validIdentityProcessValues(coreEventsSettings(mail))))
+	if err != nil || loaded.Identity.CoreEvents == nil || loaded.Identity.CoreEvents.KeyID != "events-1" {
+		t.Fatalf("with Core events: %v", err)
+	}
+	for name, change := range map[string][2]string{
+		"bad URL":        {envIdentityCoreEventsURL, "ftp://x"},
+		"bad deployment": {envIdentityCoreEventsDeployment, "x"},
+		"bad key ID":     {envIdentityCoreEventsKeyID, "Events 1"},
+	} {
+		values := validIdentityProcessValues(coreEventsSettings(map[string]string{envIdentityConnectorsFile: file,
+			envMailTransport: "smtp", envMailFrom: "no-reply@example.com", envMailSMTPHost: "smtp.example.com",
+			envMailSMTPPort: "587", envMailSMTPTLS: "starttls"}))
+		values[change[0]] = change[1]
+		if _, err := Load(mapLookup(values)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

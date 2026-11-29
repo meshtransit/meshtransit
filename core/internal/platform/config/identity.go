@@ -86,7 +86,10 @@ type IdentityConfig struct {
 	// PasswordConnector is the email-and-password connector, if any.
 	PasswordConnector *IdentityPasswordConnectorConfig
 	// Mail sends the password sign-in links; set with PasswordConnector.
-	Mail                      *MailConfig
+	Mail *MailConfig
+	// CoreEvents tells Core about password changes; required with
+	// PasswordConnector.
+	CoreEvents                *IdentityCoreEventsConfig
 	Clients                   []IdentityClientConfig
 	ExpectedFingerprint       IdentityConfigurationFingerprint
 	IDTokenLifetime           time.Duration
@@ -327,6 +330,14 @@ func loadIdentityConfig(
 	if connectorsFile.password != nil && maxOpen < 2 {
 		return IdentityConfig{}, settingError(envIdentityPostgreSQLMaxOpenConnections)
 	}
+	coreEvents, err := loadIdentityCoreEventsConfig(lookup)
+	if err != nil {
+		return IdentityConfig{}, err
+	}
+	// A password change Core never hears of leaves old sessions signed in.
+	if (connectorsFile.password != nil) != (coreEvents != nil) {
+		return IdentityConfig{}, settingError(envIdentityCoreEventsURL)
+	}
 
 	result := IdentityConfig{
 		Issuer:   issuer,
@@ -350,6 +361,7 @@ func loadIdentityConfig(
 		}},
 		TypedConnectors:     connectorsFile.typed,
 		PasswordConnector:   connectorsFile.password,
+		CoreEvents:          coreEvents,
 		ExpectedFingerprint: expectedFingerprint,
 		IDTokenLifetime:     idTokenLifetime, AuthRequestLifetime: authRequestLifetime,
 		SigningKeyRotation: signingKeyRotation, GarbageCollectionInterval: garbageCollection,
@@ -453,6 +465,9 @@ func identitySecretPaths(identity IdentityConfig) []secretPath {
 		paths = append(paths, secretPath{setting: envIdentityConnectorsFile, path: connector.ClientSecretFile.path})
 	}
 	paths = append(paths, identity.PasswordConnector.secretPaths()...)
+	if identity.CoreEvents != nil {
+		paths = append(paths, secretPath{setting: envIdentityCoreEventsKeyFile, path: identity.CoreEvents.KeyFile.path})
+	}
 	for _, client := range identity.Clients {
 		paths = append(paths, secretPath{
 			setting: envIdentityCoreClientSecretFile,

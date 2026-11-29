@@ -33,6 +33,9 @@ var (
 	ErrAuthTransactionConflict = errors.New("postgres auth transaction conflicts with durable state")
 	// ErrAuthTransactionRetryable reports a transient serialization or lock failure.
 	ErrAuthTransactionRetryable = errors.New("postgres auth transaction is retryable")
+	// ErrAuthTransactionCredentialsChanged reports a sign-in that
+	// authenticated before the person's credentials changed.
+	ErrAuthTransactionCredentialsChanged = errors.New("postgres auth transaction predates a credential change")
 	// ErrCreateAuthTransaction classifies atomic creation failure.
 	ErrCreateAuthTransaction = errors.New("create postgres auth transaction")
 	// ErrCommitAuthTransaction classifies commit failure.

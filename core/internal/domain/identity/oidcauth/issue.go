@@ -22,6 +22,10 @@ var (
 	ErrIssueRejected = errors.New("oidc auth: session issuance rejected")
 	// ErrIssueUnavailable conceals write/evidence dependency details.
 	ErrIssueUnavailable = errors.New("oidc auth: session issuance unavailable")
+	// ErrIssueCredentialsChanged reports a sign-in that authenticated
+	// upstream before the person's credentials changed: rejected, the person
+	// signs in again (schema 338).
+	ErrIssueCredentialsChanged = errors.New("oidc auth: credentials changed after this sign-in")
 	// ErrIssueLimited rejects excess work without queueing.
 	ErrIssueLimited = errors.New("oidc auth: session issuance limited")
 	// ErrIssueCleanupFailed retains bounded joined rollback failure.
@@ -547,6 +551,9 @@ func (service *IssueService) IssueBrowser(
 		return result, errors.Join(ErrIssueUnavailable, ctx.Err())
 	}
 	issued, err := unit.Issue(ctx, command)
+	if errors.Is(err, ErrIssueCredentialsChanged) {
+		return result, errors.Join(ErrIssueRejected, ErrIssueCredentialsChanged)
+	}
 	if err != nil || !issued.Matches(command) {
 		return result, errors.Join(ErrIssueUnavailable, ctx.Err())
 	}

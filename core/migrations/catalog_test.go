@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 337 {
-		t.Fatalf("len(Catalog()) = %d, want 337", len(catalog))
+	if len(catalog) != 338 {
+		t.Fatalf("len(Catalog()) = %d, want 338", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 337 {
-		t.Fatalf("LatestVersion() = %d, want 337", LatestVersion())
+	if LatestVersion() != 338 {
+		t.Fatalf("LatestVersion() = %d, want 338", LatestVersion())
 	}
 }
 
@@ -9871,6 +9871,34 @@ func TestIdentityConnectorProvidersMigration(t *testing.T) {
 	for _, forbidden := range []string{"LOCK TABLE", "TO mesh_runtime", "GRANT ALL"} {
 		if strings.Contains(migration.SQL, forbidden) {
 			t.Errorf("migration 337 contains %q", forbidden)
+		}
+	}
+}
+
+func TestIdentityCredentialChangesMigration(t *testing.T) {
+	t.Parallel()
+	migration := Catalog()[337]
+	if migration.Version != 338 {
+		t.Fatalf("migration 338 = %d", migration.Version)
+	}
+	for _, required := range []string{
+		"CREATE TABLE mesh.identity_credential_marker",
+		"CREATE TABLE mesh.identity_credential_event_receipt",
+		"'credentials_changed'))",
+		"FOR EACH ROW WHEN (NEW.state = 'active')",
+		"ERRCODE = 'MTC10'",
+		"WHERE marker.changed_at < EXCLUDED.changed_at",
+		"provider.public_id = p_provider_public_id",
+		"TO mesh_api_rights, mesh_control_rights, mesh_worker;",
+	} {
+		if !strings.Contains(migration.SQL, required) {
+			t.Errorf("migration 338 missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"LOCK TABLE", "TO mesh_runtime", "GRANT ALL", "RESET lock_timeout",
+		"session_generation = account.session_generation + 1"} {
+		if strings.Contains(migration.SQL, forbidden) {
+			t.Errorf("migration 338 contains %q", forbidden)
 		}
 	}
 }

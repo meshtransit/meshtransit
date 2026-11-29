@@ -104,7 +104,8 @@ func composeIdentityBroker(
 		{Name: "identity-listener", Service: listener},
 	}
 	if passwordSignIn.mail != nil {
-		services = append(services, app.OwnedService{Name: "identity-password-mail", Service: passwordSignIn.mail})
+		services = append(services, app.OwnedService{Name: "identity-password-mail", Service: passwordSignIn.mail},
+			app.OwnedService{Name: "identity-credential-events", Service: passwordSignIn.events})
 	}
 	return identityBrokerComposition{
 		checkers: []app.DependencyChecker{

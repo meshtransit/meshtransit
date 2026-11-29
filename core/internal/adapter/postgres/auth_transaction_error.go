@@ -6,6 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"meshtransit.net/core/internal/domain/identity/oidcauth"
 )
 
 func classifyAuthTransactionDatabaseError(ctx context.Context, err error) error {
@@ -33,6 +35,11 @@ func classifyAuthTransactionDatabaseError(ctx context.Context, err error) error 
 		return errors.Join(ErrAuthTransactionEvidence, err)
 	case "40001", "40P01", "55P03":
 		return errors.Join(ErrAuthTransactionRetryable, err)
+	case "MTC10":
+		// The password changed after this sign-in authenticated (schema 338):
+		// final, the person signs in again.
+		return errors.Join(oidcauth.ErrIssueCredentialsChanged, ErrAuthTransactionCredentialsChanged,
+			ErrAuthTransactionConflict, err)
 	default:
 		return err
 	}

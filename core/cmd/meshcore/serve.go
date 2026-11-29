@@ -1085,6 +1085,13 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 		additionalMetrics = append(additionalMetrics, internalMetrics)
 		roleServices = append(roleServices, app.OwnedService{Name: "flowlog-internal", Service: internal})
 	}
+	credentialEvents, err := composeCredentialEvents(processConfig.CredentialEvents, privateFactory,
+		storagePools.runtime, logger)
+	if err != nil {
+		logger.ErrorContext(ctx, "startup failed", "error_code", "credential_events_composition_failure",
+			"reason", startupFailureReason(err))
+		return 1
+	}
 	healthServer, err := httpapi.NewHealthServer(httpapi.HealthServerOptions{
 		Address: processConfig.HealthAddress,
 		State:   readiness,
@@ -1098,6 +1105,7 @@ func run(ctx context.Context, lookup config.LookupFunc, errorOutput io.Writer) (
 		RevisionWorkerTelemetry: revisionWorkerTelemetry,
 		AdditionalMetrics:       additionalMetrics,
 		ScaleHandler:            scaleHandler,
+		CredentialEvents:        credentialEvents,
 	})
 	if err != nil {
 		logger.ErrorContext(ctx, "startup failed", "error_code", "invalid_health_server", "error", err)

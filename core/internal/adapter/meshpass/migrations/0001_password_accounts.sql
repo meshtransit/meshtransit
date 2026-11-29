@@ -371,6 +371,8 @@ BEGIN
     WHERE id = v_account;
     UPDATE meshpass.email_token SET used_at = p_now
     WHERE account_id = v_account AND purpose = 'reset' AND used_at IS NULL;
+    -- A code earned with the old password is spent with it.
+    UPDATE meshpass.login_code SET used_at = p_now WHERE account_id = v_account AND used_at IS NULL;
     INSERT INTO meshpass.credential_event (account_id, kind, credentials_changed_at, created_at, next_attempt_at)
     VALUES (v_account, 'password_reset', p_now, p_now, p_now);
     INSERT INTO meshpass.mail_outbox (recipient, recipient_digest, template, created_at, expires_at, next_attempt_at)
