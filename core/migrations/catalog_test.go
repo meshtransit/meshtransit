@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 336 {
-		t.Fatalf("len(Catalog()) = %d, want 336", len(catalog))
+	if len(catalog) != 337 {
+		t.Fatalf("len(Catalog()) = %d, want 337", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 336 {
-		t.Fatalf("LatestVersion() = %d, want 336", LatestVersion())
+	if LatestVersion() != 337 {
+		t.Fatalf("LatestVersion() = %d, want 337", LatestVersion())
 	}
 }
 
@@ -9849,4 +9849,28 @@ func functionBody(t *testing.T, sql, signature string) string {
 		t.Fatalf("function %s does not end", signature)
 	}
 	return sql[start : start+end]
+}
+
+func TestIdentityConnectorProvidersMigration(t *testing.T) {
+	t.Parallel()
+	migration := Catalog()[336]
+	if migration.Version != 337 {
+		t.Fatalf("migration 337 = %d", migration.Version)
+	}
+	for _, required := range []string{
+		"UNIQUE NULLS NOT DISTINCT (deployment_id, issuer, connector_id)",
+		"ERRCODE = 'MTI01'",
+		"identity_link_request_no_approved_recovery_check",
+		"sign_in_methods_customized BOOLEAN NOT NULL DEFAULT FALSE",
+		"GRANT EXECUTE ON FUNCTION mesh_ops.read_identity_connectors_v1(UUID) TO mesh_api_rights",
+	} {
+		if !strings.Contains(migration.SQL, required) {
+			t.Errorf("migration 337 missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"LOCK TABLE", "TO mesh_runtime", "GRANT ALL"} {
+		if strings.Contains(migration.SQL, forbidden) {
+			t.Errorf("migration 337 contains %q", forbidden)
+		}
+	}
 }

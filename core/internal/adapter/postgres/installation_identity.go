@@ -79,7 +79,9 @@ type LoginIdentityQuery struct {
 // provider's current generation and the deployment's recovery epoch, in one
 // read-only transaction. It reports false before the first deployment. A
 // suspended provider or client is still found: an upgrade must not be
-// blocked by it (it fails closed at sign-in).
+// blocked by it (it fails closed at sign-in). The login route is the broker's
+// one generic-OIDC connector (schema 337): the GitHub, Microsoft and password
+// providers share its issuer and Core client and are left out.
 func ReadLoginIdentity(ctx context.Context, options ServerBootstrapOptions, query LoginIdentityQuery,
 ) (LoginIdentityRecord, bool, error) {
 	if err := options.validate(); err != nil {
@@ -122,26 +124,48 @@ func ReadLoginIdentity(ctx context.Context, options ServerBootstrapOptions, quer
 	if deployments == 0 {
 		return LoginIdentityRecord{}, false, nil
 	}
-	rows, err := transaction.Query(ctx, `SELECT p.public_id::text, c.public_id::text, p.current_generation, d.recovery_epoch
-FROM mesh.deployment d
-JOIN mesh.identity_provider p ON p.deployment_id = d.id
-JOIN mesh.identity_provider_client c ON c.deployment_id = d.id AND c.identity_provider_id = p.id
-WHERE d.deleted_at IS NULL AND d.installation_public_id = $3::UUID AND p.issuer = $1 AND c.client_id = $2
-  AND p.state <> 'deleted' AND c.state <> 'deleted'
-LIMIT 2`, issuer, oidcClientID, query.DeploymentID)
+	records, err := readLoginProviders(ctx, transaction, issuer, oidcClientID, query.DeploymentID)
 	if err != nil {
-		return LoginIdentityRecord{}, false, fmt.Errorf("read the login provider: %w", err)
-	}
-	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginIdentityRecord, error) {
-		var record LoginIdentityRecord
-		return record, row.Scan(&record.ProviderID, &record.ClientID, &record.ProviderGeneration, &record.RecoveryEpoch)
-	})
-	if err != nil {
-		return LoginIdentityRecord{}, false, fmt.Errorf("read the login provider: %w", err)
+		return LoginIdentityRecord{}, false, err
 	}
 	if len(records) != 1 || deployments != 1 {
 		return LoginIdentityRecord{}, false, fmt.Errorf("%w: %d providers, %d deployments", ErrLoginIdentityConflict,
 			len(records), deployments)
 	}
 	return records[0], true, nil
+}
+
+// readLoginProviders reads at most two candidate login providers and clients.
+func readLoginProviders(ctx context.Context, transaction pgx.Tx, issuer, oidcClientID, deploymentID string) (
+	[]LoginIdentityRecord, error) {
+	// An upgrade may read before schema 337 adds the connector columns.
+	var connectors bool
+	if err := transaction.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+WHERE attrelid = 'mesh.identity_provider'::regclass AND attname = 'connector_kind' AND NOT attisdropped)`).
+		Scan(&connectors); err != nil {
+		return nil, fmt.Errorf("read the provider columns: %w", err)
+	}
+	connectorFilter := ""
+	if connectors {
+		connectorFilter = "AND (p.connector_kind IS NULL OR p.connector_kind IN ('google', 'oidc'))"
+	}
+	rows, err := transaction.Query(ctx, `SELECT p.public_id::text, c.public_id::text, p.current_generation, d.recovery_epoch
+FROM mesh.deployment d
+JOIN mesh.identity_provider p ON p.deployment_id = d.id
+JOIN mesh.identity_provider_client c ON c.deployment_id = d.id AND c.identity_provider_id = p.id
+WHERE d.deleted_at IS NULL AND d.installation_public_id = $3::UUID AND p.issuer = $1 AND c.client_id = $2
+  AND p.state <> 'deleted' AND c.state <> 'deleted'
+  `+connectorFilter+`
+LIMIT 2`, issuer, oidcClientID, deploymentID)
+	if err != nil {
+		return nil, fmt.Errorf("read the login provider: %w", err)
+	}
+	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginIdentityRecord, error) {
+		var record LoginIdentityRecord
+		return record, row.Scan(&record.ProviderID, &record.ClientID, &record.ProviderGeneration, &record.RecoveryEpoch)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the login provider: %w", err)
+	}
+	return records, nil
 }

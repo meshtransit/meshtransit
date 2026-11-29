@@ -135,6 +135,9 @@ func composeIdentityListener(
 	for _, connector := range identity.OIDCConnectors {
 		connectorIDs = append(connectorIDs, connector.ID)
 	}
+	for _, connector := range identity.TypedConnectors {
+		connectorIDs = append(connectorIDs, connector.ID)
+	}
 	listener, err := httpapi.NewIdentityServer(httpapi.IdentityServerOptions{
 		Address: identity.Listener.Address, Issuer: identity.Issuer,
 		CertificatePEM: certificatePEM, PrivateKeyPEM: privateKeyPEM,
@@ -205,6 +208,13 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 			PrivateNetworks:  slices.Clone(behaviour.PrivateNetworks),
 		})
 	}
+	typed := make([]dexbroker.TypedConnectorOptions, 0, len(identity.TypedConnectors))
+	for _, connector := range identity.TypedConnectors {
+		typed = append(typed, dexbroker.TypedConnectorOptions{
+			ID: connector.ID, DisplayName: connector.DisplayName, Kind: dexbroker.TypedConnectorKind(connector.Kind),
+			Generation: connector.Generation, ClientID: connector.ClientID, ClientSecretFile: connector.ClientSecretFile,
+		})
+	}
 	clients := make([]dexbroker.ClientOptions, 0, len(identity.Clients))
 	for _, client := range identity.Clients {
 		clients = append(clients, dexbroker.ClientOptions{
@@ -215,6 +225,7 @@ func identityServiceOptions(identity config.IdentityConfig) dexbroker.ServiceOpt
 	return dexbroker.ServiceOptions{
 		Issuer:                    identity.Issuer,
 		OIDCConnectors:            connectors,
+		TypedConnectors:           typed,
 		Clients:                   clients,
 		ExpectedFingerprint:       dexbroker.ConfigurationFingerprint(identity.ExpectedFingerprint),
 		IDTokenLifetime:           identity.IDTokenLifetime,

@@ -770,6 +770,7 @@ func Catalog() []Migration {
 		newMigration(335, "The API key sweep checks for lapsed keys every five minutes once none were found",
 			apiKeySweepLapseIntervalSQL),
 		newMigration(336, "Live API keys counted by the digest key that verifies them", apiKeyCountByDigestKeySQL),
+		newMigration(337, "Each identity broker connector is its own identity provider", identityConnectorProvidersSQL),
 	}
 }
 
@@ -1557,3 +1558,6 @@ var apiKeySweepLapseIntervalSQL string
 
 //go:embed 000336_api_key_count_by_digest_key.up.sql
 var apiKeyCountByDigestKeySQL string
+
+//go:embed 000337_identity_connector_providers.up.sql
+var identityConnectorProvidersSQL string

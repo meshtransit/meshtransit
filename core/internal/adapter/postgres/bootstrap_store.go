@@ -170,6 +170,13 @@ func newBootstrapChange(ctx context.Context, tx pgx.Tx) (bootstrapChange, error)
 // Workspace's own stream when the aggregate is that Workspace.
 func appendBootstrapEvidence(ctx context.Context, tx pgx.Tx, deploymentPublicID string, ids bootstrapChange,
 	kind string, aggregate publicid.ID, payload any) error {
+	return appendSystemEvidence(ctx, tx, deploymentPublicID, ids, kind, kind+".created", 1, aggregate, payload)
+}
+
+// appendSystemEvidence records one system.bootstrap event with the given
+// action and aggregate version.
+func appendSystemEvidence(ctx context.Context, tx pgx.Tx, deploymentPublicID string, ids bootstrapChange,
+	kind, action string, version int64, aggregate publicid.ID, payload any) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -187,13 +194,12 @@ FROM mesh_audit.lock_deployment_stream_head($1::UUID)`, []any{deploymentPublicID
 	if streamID <= 0 || sequence <= 0 || len(previous) != sha256.Size {
 		return ErrBootstrapUnavailable
 	}
-	action := kind + ".created"
 	after := sha256.Sum256(encoded)
 	var previousHash [32]byte
 	copy(previousHash[:], previous)
 	eventHash, err := audit.HashEvent(audit.EventHashMaterial{
 		PreviousHash: previousHash, EventID: ids.event, ChangeID: ids.change,
-		AggregateKind: kind, AggregateID: aggregate, AggregateVersion: 1,
+		AggregateKind: kind, AggregateID: aggregate, AggregateVersion: version,
 		Action: action, Permission: bootstrapPermission, CorrelationID: ids.change,
 		AfterSemanticHash: after, AuditPayloadHash: after,
 		OutboxEventClass: action, OutboxPayloadHash: after,
@@ -203,10 +209,10 @@ FROM mesh_audit.lock_deployment_stream_head($1::UUID)`, []any{deploymentPublicID
 	}
 	var appended int64
 	if err := tx.QueryRow(ctx, `SELECT mesh_audit.append_authority_evidence(
- $1::BIGINT,$2::UUID,$3::UUID,$4::BIGINT,$5::BYTEA,$6::BYTEA,$7::TEXT,$8::UUID,1,NULL::BIGINT,NULL::UUID,
+ $1::BIGINT,$2::UUID,$3::UUID,$4::BIGINT,$5::BYTEA,$6::BYTEA,$7::TEXT,$8::UUID,$13::BIGINT,NULL::BIGINT,NULL::UUID,
  $9::TEXT,'system.bootstrap',$10::UUID,NULL::BYTEA,$11::BYTEA,$12::JSONB,$9::TEXT,$12::JSONB)`,
 		streamID, ids.event.String(), ids.outbox.String(), sequence, previousHash[:], eventHash[:], kind,
-		aggregate.String(), action, ids.change.String(), after[:], encoded).Scan(&appended); err != nil {
+		aggregate.String(), action, ids.change.String(), after[:], encoded, version).Scan(&appended); err != nil {
 		return errors.Join(ErrBootstrapUnavailable, err)
 	}
 	return nil

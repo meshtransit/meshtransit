@@ -139,6 +139,7 @@ type ConfigurationFingerprint [sha256.Size]byte
 
 type componentConfiguration struct {
 	connectors []componentOIDCConnector
+	typed      []componentTypedConnector
 	clients    []componentClient
 }
 
@@ -216,6 +217,12 @@ func resolveConfiguration(
 			tokenAuth: connector.TokenAuth, caPEM: caPEM, privateNets: slices.Clone(connector.PrivateNetworks),
 		})
 	}
+	typed, ok := resolveTypedConnectors(options.TypedConnectors)
+	if !ok {
+		clearComponentConfiguration(&configuration)
+		return componentConfiguration{}, [sha256.Size]byte{}, errInvalidConfiguration
+	}
+	configuration.typed = typed
 	for _, client := range options.Clients {
 		secret, err := client.SecretFile.Read()
 		if err != nil || len(secret) < minimumClientSecretBytes {
@@ -299,6 +306,11 @@ func fingerprintConfiguration(
 		material = appendFingerprintField(material, client.secret)
 		material = appendFingerprintField(material, client.redirectURI)
 	}
+	typed := slices.Clone(configuration.typed)
+	slices.SortFunc(typed, func(left, right componentTypedConnector) int {
+		return strings.Compare(left.id, right.id)
+	})
+	material = appendTypedConnectors(material, typed, options.Issuer)
 	fingerprint := sha256.Sum256(material)
 	clear(material)
 	return fingerprint
@@ -356,6 +368,9 @@ func validConfigurationOptions(options ServiceOptions) bool {
 			return false
 		}
 		connectorIDs[connector.ID] = struct{}{}
+	}
+	if !validTypedConnectors(options.TypedConnectors, connectorIDs) {
+		return false
 	}
 	clientIDs := make(map[string]struct{}, clientCount)
 	for _, client := range options.Clients {
@@ -554,6 +569,10 @@ func clearComponentConfiguration(configuration *componentConfiguration) {
 	for index := range configuration.clients {
 		configuration.clients[index].secret = ""
 	}
+	for index := range configuration.typed {
+		configuration.typed[index].clientSecret = ""
+	}
+	configuration.typed = nil
 	configuration.connectors = nil
 	configuration.clients = nil
 }

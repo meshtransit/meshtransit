@@ -76,10 +76,13 @@ const (
 // Core database, Redis, migration credential, connector, client, or listener
 // fallback.
 type IdentityConfig struct {
-	Issuer                    string
-	Listener                  IdentityListenerConfig
-	PostgreSQL                IdentityPostgreSQLConfig
-	OIDCConnectors            []IdentityOIDCConnectorConfig
+	Issuer         string
+	Listener       IdentityListenerConfig
+	PostgreSQL     IdentityPostgreSQLConfig
+	OIDCConnectors []IdentityOIDCConnectorConfig
+	// TypedConnectors are the GitHub and Microsoft connectors of the
+	// connectors file, if any (schema 337: each is its own provider).
+	TypedConnectors           []IdentityTypedConnectorConfig
 	Clients                   []IdentityClientConfig
 	ExpectedFingerprint       IdentityConfigurationFingerprint
 	IDTokenLifetime           time.Duration
@@ -312,6 +315,10 @@ func loadIdentityConfig(
 	if err != nil {
 		return IdentityConfig{}, settingError(envIdentityGarbageCollection)
 	}
+	typedConnectors, err := loadIdentityTypedConnectors(lookup, connectorID)
+	if err != nil {
+		return IdentityConfig{}, err
+	}
 
 	result := IdentityConfig{
 		Issuer:   issuer,
@@ -333,6 +340,7 @@ func loadIdentityConfig(
 			ID: coreClientID, DisplayName: coreClientDisplayName, Generation: coreClientGeneration,
 			SecretFile: SecretFile{path: coreClientSecretFile}, RedirectURI: coreClientRedirectURI,
 		}},
+		TypedConnectors:     typedConnectors,
 		ExpectedFingerprint: expectedFingerprint,
 		IDTokenLifetime:     idTokenLifetime, AuthRequestLifetime: authRequestLifetime,
 		SigningKeyRotation: signingKeyRotation, GarbageCollectionInterval: garbageCollection,
@@ -431,6 +439,9 @@ func identitySecretPaths(identity IdentityConfig) []secretPath {
 			setting: envIdentityOIDCConnectorClientSecretFile,
 			path:    connector.ClientSecretFile.path,
 		})
+	}
+	for _, connector := range identity.TypedConnectors {
+		paths = append(paths, secretPath{setting: envIdentityConnectorsFile, path: connector.ClientSecretFile.path})
 	}
 	for _, client := range identity.Clients {
 		paths = append(paths, secretPath{

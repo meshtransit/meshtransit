@@ -167,6 +167,20 @@ func newOIDCOutboundHTTPClients(
 		owned.clients[connector.id] = client
 		owned.transports = append(owned.transports, transport)
 	}
+	for _, connector := range configuration.typed {
+		client, transport, err := newTypedOutboundHTTPClient(lifetime, connector.kind)
+		if err != nil {
+			owned.close()
+			return nil, errOutboundHTTPPolicy
+		}
+		if _, exists := owned.clients[connector.id]; exists {
+			transport.CloseIdleConnections()
+			owned.close()
+			return nil, errOutboundHTTPPolicy
+		}
+		owned.clients[connector.id] = client
+		owned.transports = append(owned.transports, transport)
+	}
 	return owned, nil
 }
 
@@ -317,13 +331,8 @@ func (roundTripper *boundedOutboundRoundTripper) RoundTrip(
 	if !exists || !validHost || !validBody || (rule.maxRequestBytes == 0 && request.Body != nil) {
 		return nil, errOutboundHTTPPolicy
 	}
-	requestCtx := request.Context()
-	if roundTripper.lifetime != nil {
-		bounded, cancel := context.WithCancel(requestCtx)
-		defer cancel()
-		defer context.AfterFunc(roundTripper.lifetime, cancel)()
-		requestCtx = bounded
-	}
+	requestCtx, cancelRequest := roundTripper.requestContext(request.Context())
+	defer cancelRequest()
 	forward := request.Clone(requestCtx)
 	forward.Header = request.Header.Clone()
 	forward.Header.Del("Accept-Encoding")
@@ -360,6 +369,23 @@ func (roundTripper *boundedOutboundRoundTripper) RoundTrip(
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	response.ContentLength = int64(len(body))
 	return response, nil
+}
+
+// requestContext bounds one exchange, body included: a client built by
+// oauth2 from the context keeps only this transport, not the client's
+// Timeout. It also ends when the broker's lifetime does.
+func (roundTripper *boundedOutboundRoundTripper) requestContext(
+	parent context.Context,
+) (context.Context, context.CancelFunc) {
+	bounded, cancel := context.WithTimeout(parent, outboundRequestTimeout)
+	if roundTripper.lifetime == nil {
+		return bounded, cancel
+	}
+	stop := context.AfterFunc(roundTripper.lifetime, cancel)
+	return bounded, func() {
+		stop()
+		cancel()
+	}
 }
 
 func outboundRuleKey(method, endpoint string) string {

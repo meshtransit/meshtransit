@@ -49,6 +49,8 @@ func execute(
 		return runRedisACL(ctx, args[2:], lookup, output, errorOutput, redisadapter.ApplyACL)
 	case len(args) == 2 && args[0] == "bootstrap" && (args[1] == "check" || args[1] == "apply"):
 		return runBootstrap(ctx, args[1], lookup, output, errorOutput)
+	case len(args) == 2 && args[0] == "identity-connectors" && (args[1] == "check" || args[1] == "apply"):
+		return runIdentityConnectors(ctx, args[1], lookup, output, errorOutput)
 	case len(args) >= 1 && args[0] == "install":
 		return runInstall(ctx, args[1:], lookup, output, errorOutput, productionInstallDependencies())
 	case len(args) >= 2 && args[0] == "setup":

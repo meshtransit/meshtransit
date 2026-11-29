@@ -32,6 +32,7 @@ var (
 type ServiceOptions struct {
 	Issuer                    string
 	OIDCConnectors            []OIDCConnectorOptions
+	TypedConnectors           []TypedConnectorOptions
 	Clients                   []ClientOptions
 	ExpectedFingerprint       ConfigurationFingerprint
 	IDTokenLifetime           time.Duration
@@ -72,6 +73,7 @@ func NewService(
 		return nil, ErrInvalidService
 	}
 	options.OIDCConnectors = slices.Clone(options.OIDCConnectors)
+	options.TypedConnectors = slices.Clone(options.TypedConnectors)
 	options.Clients = slices.Clone(options.Clients)
 	return &Service{
 		options: options, resource: resource, logger: logger, newRuntime: newDexRuntime,

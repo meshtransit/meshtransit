@@ -175,6 +175,7 @@ WHERE ip.public_id = $1::UUID`, bootstrapProviderPublicID).Scan(&workspaces, &me
 		t.Fatalf("differing provider route: %v", err)
 	}
 	assertPostgreSQLBootstrapFreshDeployment(ctx, t, admin, migrationConfig, options)
+	assertIdentityConnectorEnsure(ctx, t, admin, options)
 }
 
 // assertPostgreSQLBootstrapFreshDeployment migrates a separate empty database

@@ -99,6 +99,21 @@ func withImmutableConfiguration(
 		wrapped.connectors = append(wrapped.connectors, value)
 		wrapped.connectorsByID[value.ID] = value
 	}
+	for _, connector := range configuration.typed {
+		connectorType, encoded, err := typedDexConnectorConfig(connector, brokerIssuer)
+		if err != nil {
+			return nil, errImmutableConfiguration
+		}
+		value := storage.Connector{
+			ID: connector.id, Type: connectorType, Name: connector.displayName,
+			ResourceVersion: configurationGeneration(connector.generation), Config: encoded,
+		}
+		if _, exists := wrapped.connectorsByID[value.ID]; exists {
+			return nil, errImmutableConfiguration
+		}
+		wrapped.connectors = append(wrapped.connectors, value)
+		wrapped.connectorsByID[value.ID] = value
+	}
 	return wrapped, nil
 }
 
