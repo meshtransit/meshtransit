@@ -15,7 +15,7 @@ import (
 
 func storeWithAccount(t *testing.T, options Options, store *fakeStore, record meshpass.LoginRecord) {
 	t.Helper()
-	encoded, err := password.Hash([]byte(goodPassword), options.Peppers["p1"])
+	encoded, err := password.Hash([]byte(goodPassword), options.Peppers["p1"], record.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestLoginRehashesUnderTheActivePepper(t *testing.T) {
 		t.Fatal(err)
 	}
 	options.Peppers["p0"] = old
-	encoded, err := password.Hash([]byte(goodPassword), old)
+	encoded, err := password.Hash([]byte(goodPassword), old, "acct")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestLoginRehashesUnderTheActivePepper(t *testing.T) {
 		t.Fatalf("login = %d, rehashes %v", response.StatusCode, store.rehashes)
 	}
 	pepperID, rehashed, _ := strings.Cut(store.rehashes[0], " ")
-	if matched, err := password.Verify(rehashed, []byte(goodPassword), options.Peppers["p1"]); pepperID != "p1" ||
+	if matched, err := password.Verify(rehashed, []byte(goodPassword), options.Peppers["p1"], "acct"); pepperID != "p1" ||
 		err != nil || !matched {
 		t.Fatalf("rehash under %s: %v %v", pepperID, matched, err)
 	}
@@ -261,5 +261,23 @@ func TestLoginThrottleLiftedByReset(t *testing.T) {
 	storeWithAccount(t, options, store, meshpass.LoginRecord{ID: "acct", State: "active"})
 	if response, _ := b.post("/dex/password/login", loginForm(proof, "ann@x.test", goodPassword)); response.StatusCode != http.StatusOK {
 		t.Fatalf("after the reset = %d", response.StatusCode)
+	}
+}
+
+// A hash copied onto this account from another one (rows written around
+// the pages) signs no one in.
+func TestLoginRefusesATransplantedHash(t *testing.T) {
+	store := newFakeStore()
+	options := testOptions(t, store)
+	foreign, err := password.Hash([]byte(goodPassword), options.Peppers["p1"], "attacker-account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.accounts["ann@x.test"] = meshpass.LoginRecord{ID: "victim-account", State: "active",
+		PasswordHash: foreign, PepperID: "p1"}
+	b := newBrowser(t, mustHandler(t, options))
+	proof := b.formProof("/dex/password/login?state=req1")
+	if response, _ := b.post("/dex/password/login", loginForm(proof, "ann@x.test", goodPassword)); response.StatusCode != http.StatusUnauthorized || len(store.codes) != 0 {
+		t.Fatalf("transplanted hash = %d", response.StatusCode)
 	}
 }

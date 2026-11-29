@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 )
 
 const tokenBytes = 32
@@ -70,3 +71,17 @@ func decodeToken(token string) ([]byte, error) {
 // browser: the password pages set it (a token-shaped value), and the
 // connector that spends the login code reads it back.
 const BindingCookie = "__Host-mt_pw"
+
+// accountIDDomain separates the account-ID derivation.
+const accountIDDomain = "meshpass/account-id\x00"
+
+// AccountIDFor is the ID of the account a register link creates: the UUID
+// version 4 layout of SHA-256 over a domain and the link's stored digest.
+// The store derives the same value and takes no other, so an account ID,
+// once deleted, can never be taken again by someone able to write rows.
+func AccountIDFor(registerDigest []byte) string {
+	sum := sha256.Sum256(append([]byte(accountIDDomain), registerDigest...))
+	sum[6] = sum[6]&0x0f | 0x40
+	sum[8] = sum[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+}

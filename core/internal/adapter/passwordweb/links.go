@@ -19,6 +19,7 @@ type emailLink struct {
 	digest         []byte
 	email          string
 	normalized     string
+	accountID      string // the account of a reset link
 }
 
 // openLink checks the link of a verify or reset page before anything else
@@ -29,7 +30,7 @@ func (handler *Handler) openLink(response http.ResponseWriter, request *http.Req
 	token := request.FormValue("t")
 	digest, valid := handler.keyedDigest(password.PurposeEmailLink, token)
 	if valid {
-		email, normalized, found, err := handler.options.Store.ReadEmailToken(request.Context(), digest, purpose,
+		stored, found, err := handler.options.Store.ReadEmailToken(request.Context(), digest, purpose,
 			handler.options.Now())
 		if err != nil {
 			handler.unavailable(response, purpose, err)
@@ -41,7 +42,8 @@ func (handler *Handler) openLink(response http.ResponseWriter, request *http.Req
 				handler.unavailable(response, purpose, err)
 				return emailLink{}, false
 			}
-			return emailLink{token: token, binding: binding, digest: digest, email: email, normalized: normalized}, true
+			return emailLink{token: token, binding: binding, digest: digest, email: stored.Email,
+				normalized: stored.Normalized, accountID: stored.AccountID}, true
 		}
 	}
 	handler.render(response, http.StatusGone, deadLink(again))

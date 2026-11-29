@@ -87,6 +87,9 @@ CREATE INDEX mail_outbox_recipient_idx ON meshpass.mail_outbox (recipient_digest
 
 CREATE TABLE meshpass.credential_event (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Core dedupes on this, never on id: a rebuilt identity database counts
+    -- ids from 1 again.
+    event_id UUID NOT NULL UNIQUE DEFAULT pg_catalog.gen_random_uuid(),
     account_id UUID NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('password_reset', 'password_changed', 'totp_disabled', 'recovery_used')),
     credentials_changed_at TIMESTAMPTZ NOT NULL,
@@ -178,7 +181,20 @@ DECLARE
     v_normalized TEXT;
     v_invitation BYTEA;
     v_id UUID;
+    v_derived BYTEA;
 BEGIN
+    -- The account ID comes from the register link's digest (UUID version 4
+    -- layout of SHA-256 over a domain and the digest), never from the
+    -- caller: an ID once deleted can never be taken again, as that would
+    -- need a preimage of a digest only the pages can make.
+    v_derived := pg_catalog.sha256(pg_catalog.convert_to('meshpass/account-id', 'UTF8') || pg_catalog.decode('00', 'hex')
+        || p_token_hash);
+    v_derived := pg_catalog.set_byte(v_derived, 6, (pg_catalog.get_byte(v_derived, 6) & 15) | 64);
+    v_derived := pg_catalog.set_byte(v_derived, 8, (pg_catalog.get_byte(v_derived, 8) & 63) | 128);
+    IF p_account_id IS DISTINCT FROM pg_catalog.encode(pg_catalog.substr(v_derived, 1, 16), 'hex')::UUID
+    THEN
+        RAISE EXCEPTION USING ERRCODE = 'MTP01', MESSAGE = 'the link is not valid';
+    END IF;
     UPDATE meshpass.email_token AS t SET used_at = p_now
     WHERE t.token_hash = p_token_hash AND t.purpose = 'register' AND t.used_at IS NULL AND t.expires_at > p_now
     RETURNING t.email, t.email_normalized, t.invitation_digest INTO v_email, v_normalized, v_invitation;
@@ -207,10 +223,10 @@ $function$;
 -- (a reset link only while its account is active), or no row. The pages
 -- check a link this way before any password hash runs.
 CREATE FUNCTION meshpass.read_email_token_v1(p_token_hash BYTEA, p_purpose TEXT, p_now TIMESTAMPTZ)
-RETURNS TABLE (email TEXT, email_normalized TEXT)
+RETURNS TABLE (email TEXT, email_normalized TEXT, account_id UUID)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
-    SELECT t.email, t.email_normalized
+    SELECT t.email, t.email_normalized, t.account_id
     FROM meshpass.email_token AS t LEFT JOIN meshpass.account AS a ON a.id = t.account_id
     WHERE t.token_hash = p_token_hash AND t.purpose = p_purpose AND t.used_at IS NULL AND t.expires_at > p_now
       AND (t.purpose = 'register' OR a.state = 'active');
@@ -323,9 +339,10 @@ $function$;
 -- complete_reset_v1 spends a reset token of an active account once, sets
 -- the new password, retires the account's other reset links, records the
 -- credential change for Core and queues a notice to the account's address,
--- keyed by the link's recipient digest (MTP01: no usable token).
-CREATE FUNCTION meshpass.complete_reset_v1(p_token_hash BYTEA, p_now TIMESTAMPTZ, p_password_hash TEXT,
-    p_pepper_key_id TEXT, p_notice_expires_at TIMESTAMPTZ)
+-- keyed by the link's recipient digest (MTP01: no usable token). The hash
+-- was made for p_account_id, which must be the link's account.
+CREATE FUNCTION meshpass.complete_reset_v1(p_token_hash BYTEA, p_account_id UUID, p_now TIMESTAMPTZ,
+    p_password_hash TEXT, p_pepper_key_id TEXT, p_notice_expires_at TIMESTAMPTZ)
 RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
 DECLARE
@@ -339,7 +356,7 @@ BEGIN
     -- deletion cannot slip in between.
     SELECT a.id, a.email INTO v_account, v_email
     FROM meshpass.email_token AS t JOIN meshpass.account AS a ON a.id = t.account_id
-    WHERE t.token_hash = p_token_hash AND t.purpose = 'reset' AND a.state = 'active'
+    WHERE t.token_hash = p_token_hash AND t.purpose = 'reset' AND a.state = 'active' AND a.id = p_account_id
     FOR UPDATE OF a;
     IF v_account IS NOT NULL THEN
         UPDATE meshpass.email_token AS t SET used_at = p_now
@@ -405,7 +422,8 @@ $function$;
 -- claim_credential_events_v1 leases due events for delivery to Core (at
 -- least once: Core dedupes on the event ID).
 CREATE FUNCTION meshpass.claim_credential_events_v1(p_now TIMESTAMPTZ, p_lease INTERVAL, p_limit INTEGER)
-RETURNS TABLE (id BIGINT, account_id UUID, kind TEXT, credentials_changed_at TIMESTAMPTZ, attempts INTEGER)
+RETURNS TABLE (id BIGINT, event_id UUID, account_id UUID, kind TEXT, credentials_changed_at TIMESTAMPTZ,
+    attempts INTEGER)
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, meshpass, pg_temp
 AS $function$
     WITH due AS MATERIALIZED (
@@ -417,7 +435,7 @@ AS $function$
         FOR UPDATE SKIP LOCKED)
     UPDATE meshpass.credential_event AS e SET claimed_at = p_now, attempts = e.attempts + 1
     FROM due WHERE e.id = due.id
-    RETURNING e.id, e.account_id, e.kind, e.credentials_changed_at, e.attempts;
+    RETURNING e.id, e.event_id, e.account_id, e.kind, e.credentials_changed_at, e.attempts;
 $function$;
 
 -- mark_credential_event_delivered_v1 records a delivery (idempotent).

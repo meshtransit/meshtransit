@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"meshtransit.net/core/internal/adapter/meshpass"
 	"meshtransit.net/core/internal/domain/identity/password"
 )
@@ -134,13 +132,14 @@ func (handler *Handler) completeRegistration(response http.ResponseWriter, reque
 		handler.render(response, http.StatusBadRequest, form)
 		return
 	}
-	encoded, ok := handler.hash(request, secret)
+	accountID := password.AccountIDFor(link.digest)
+	encoded, ok := handler.hash(request, secret, accountID)
 	if !ok {
 		busy(response)
 		return
 	}
 	_, err := handler.options.Store.CompleteRegistration(request.Context(), link.digest, handler.options.Now(),
-		meshpass.NewAccount{ID: uuid.NewString(), DisplayName: name, PasswordHash: encoded,
+		meshpass.NewAccount{ID: accountID, DisplayName: name, PasswordHash: encoded,
 			PepperID: handler.options.ActivePepper})
 	switch {
 	case errors.Is(err, meshpass.ErrLinkInvalid):
@@ -162,12 +161,12 @@ func busy(response http.ResponseWriter) {
 	http.Error(response, "busy, try again", http.StatusServiceUnavailable)
 }
 
-// hash runs one Argon2id hash in a slot.
-func (handler *Handler) hash(request *http.Request, secret []byte) (string, bool) {
+// hash runs one Argon2id hash for an account in a slot.
+func (handler *Handler) hash(request *http.Request, secret []byte, accountID string) (string, bool) {
 	if !handler.acquire(request.Context()) {
 		return "", false
 	}
 	defer handler.release()
-	encoded, err := password.Hash(secret, handler.options.Peppers[handler.options.ActivePepper])
+	encoded, err := password.Hash(secret, handler.options.Peppers[handler.options.ActivePepper], accountID)
 	return encoded, err == nil
 }

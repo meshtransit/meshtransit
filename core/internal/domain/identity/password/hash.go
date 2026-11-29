@@ -33,6 +33,8 @@ var (
 	ErrInvalidHash = errors.New("invalid password hash")
 	// ErrInvalidPepper means a pepper key is unusable.
 	ErrInvalidPepper = errors.New("invalid password pepper")
+	// ErrInvalidAccount means a hash was asked for without its account.
+	ErrInvalidAccount = errors.New("password hash needs its account")
 )
 
 // Pepper is a secret key mixed into every password before it is hashed
@@ -90,24 +92,35 @@ func prepare(password []byte) []byte {
 	return norm.NFKC.Append(make([]byte, 0, 2*len(password)), password...)
 }
 
-func (pepper *Pepper) mix(password []byte) []byte {
+// mixDomain versions the pepper step. The account joins it, so a hash
+// made for one account never checks for another: a hash copied between
+// rows (by someone able to write them) signs no one in.
+const mixDomain = "meshpass/password/v2\x00"
+
+func (pepper *Pepper) mix(password []byte, accountID string) []byte {
 	prepared := prepare(password)
 	defer clear(prepared)
 	mac := hmac.New(sha256.New, pepper.key[:])
+	mac.Write([]byte(mixDomain))
+	mac.Write([]byte(accountID))
+	mac.Write([]byte{0})
 	mac.Write(prepared)
 	return mac.Sum(nil)
 }
 
-// Hash returns the PHC string of password under pepper.
-func Hash(password []byte, pepper *Pepper) (string, error) {
+// Hash returns the PHC string of password for one account under pepper.
+func Hash(password []byte, pepper *Pepper, accountID string) (string, error) {
 	if pepper == nil || pepper.ID == "" {
 		return "", ErrInvalidPepper
+	}
+	if accountID == "" {
+		return "", ErrInvalidAccount
 	}
 	salt := make([]byte, argonSaltBytes)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	mixed := pepper.mix(password)
+	mixed := pepper.mix(password, accountID)
 	defer clear(mixed)
 	key := argon2.IDKey(mixed, salt, argonTime, argonMemoryKiB, argonThreads, argonKeyBytes)
 	return encodePHC(salt, key), nil
@@ -174,11 +187,11 @@ func parseCost(field string, parsed *phc) bool {
 	return true
 }
 
-// Verify reports whether password matches encoded under pepper, in time
-// that does not depend on where they differ. Without a usable pepper it
-// still runs a full check (on the dummy hash) before refusing, so the
-// answer time says nothing.
-func Verify(encoded string, password []byte, pepper *Pepper) (bool, error) {
+// Verify reports whether password matches encoded for the account under
+// pepper, in time that does not depend on where they differ. Without a
+// usable pepper it still runs a full check (on the dummy hash) before
+// refusing, so the answer time says nothing.
+func Verify(encoded string, password []byte, pepper *Pepper, accountID string) (bool, error) {
 	parsed, err := parsePHC(encoded)
 	if err != nil {
 		return false, err
@@ -187,7 +200,7 @@ func Verify(encoded string, password []byte, pepper *Pepper) (bool, error) {
 	if !usable {
 		pepper, parsed = dummyPepper, dummyPHC
 	}
-	mixed := pepper.mix(password)
+	mixed := pepper.mix(password, accountID)
 	defer clear(mixed)
 	key := argon2.IDKey(mixed, parsed.salt, parsed.time, parsed.memory, parsed.threads, argonKeyBytes)
 	if !usable {

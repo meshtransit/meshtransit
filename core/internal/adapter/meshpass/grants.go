@@ -29,7 +29,7 @@ var RuntimeFunctions = []string{
 	"meshpass.update_password_hash_v1(UUID, TEXT, TEXT, TEXT, TIMESTAMPTZ)",
 	"meshpass.request_reset_v1(TEXT, BYTEA, TIMESTAMPTZ, TIMESTAMPTZ, BYTEA, BYTEA, BYTEA, TIMESTAMPTZ, INTEGER, " +
 		"BYTEA, TIMESTAMPTZ, INTEGER)",
-	"meshpass.complete_reset_v1(BYTEA, TIMESTAMPTZ, TEXT, TEXT, TIMESTAMPTZ)",
+	"meshpass.complete_reset_v1(BYTEA, UUID, TIMESTAMPTZ, TEXT, TEXT, TIMESTAMPTZ)",
 	"meshpass.claim_mail_v1(TIMESTAMPTZ, INTERVAL, INTEGER)",
 	"meshpass.mark_mail_sent_v1(BIGINT, TIMESTAMPTZ)",
 	"meshpass.mark_mail_failed_v1(BIGINT, INTEGER, TIMESTAMPTZ, BOOLEAN, TIMESTAMPTZ)",

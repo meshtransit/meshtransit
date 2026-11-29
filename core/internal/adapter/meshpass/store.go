@@ -127,19 +127,27 @@ const (
 	PurposeReset    = "reset"
 )
 
-// ReadEmailToken returns the address of a link that can still be used; found
-// is false for a spent, expired or unknown link.
+// EmailLink is the address of a link that can still be used, and its
+// account (empty for a register link).
+type EmailLink struct {
+	Email, Normalized, AccountID string
+}
+
+// ReadEmailToken returns the link if it can still be used; found is false
+// for a spent, expired or unknown link.
 func (store *Store) ReadEmailToken(ctx context.Context, tokenDigest []byte, purpose string, now time.Time) (
-	email, normalized string, found bool, err error) {
-	err = store.db.QueryRow(ctx, `SELECT email, email_normalized FROM meshpass.read_email_token_v1($1, $2, $3)`,
-		tokenDigest, purpose, now).Scan(&email, &normalized)
+	EmailLink, bool, error) {
+	var link EmailLink
+	err := store.db.QueryRow(ctx, `SELECT email, email_normalized, COALESCE(account_id::TEXT, '')
+FROM meshpass.read_email_token_v1($1, $2, $3)`, tokenDigest, purpose, now).Scan(&link.Email, &link.Normalized,
+		&link.AccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", false, nil
+		return EmailLink{}, false, nil
 	}
 	if err != nil {
-		return "", "", false, storeError(err)
+		return EmailLink{}, false, storeError(err)
 	}
-	return email, normalized, true, nil
+	return link, true, nil
 }
 
 // ThrottleHit counts one attempt in the window and returns the count.
@@ -227,11 +235,10 @@ func (store *Store) RequestReset(ctx context.Context, request ResetRequest) erro
 
 // CompleteReset spends a reset link and sets the new password; it returns
 // the account.
-func (store *Store) CompleteReset(ctx context.Context, tokenDigest []byte, now time.Time, passwordHash,
-	pepperID string, noticeExpiresAt time.Time) (string, error) {
-	var accountID string
-	err := store.db.QueryRow(ctx, `SELECT meshpass.complete_reset_v1($1, $2, $3, $4, $5)::TEXT`, tokenDigest, now,
-		passwordHash, pepperID, noticeExpiresAt).Scan(&accountID)
+func (store *Store) CompleteReset(ctx context.Context, tokenDigest []byte, accountID string, now time.Time,
+	passwordHash, pepperID string, noticeExpiresAt time.Time) (string, error) {
+	err := store.db.QueryRow(ctx, `SELECT meshpass.complete_reset_v1($1, $2::UUID, $3, $4, $5, $6)::TEXT`,
+		tokenDigest, accountID, now, passwordHash, pepperID, noticeExpiresAt).Scan(&accountID)
 	return accountID, storeError(err)
 }
 

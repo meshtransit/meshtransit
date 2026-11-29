@@ -121,7 +121,7 @@ func TestVerifyCreatesAccount(t *testing.T) {
 		t.Fatalf("verify = %d %s", response.StatusCode, body)
 	}
 	created := store.created[0]
-	matched, err := password.Verify(created.PasswordHash, []byte(goodPassword), options.Peppers["p1"])
+	matched, err := password.Verify(created.PasswordHash, []byte(goodPassword), options.Peppers["p1"], created.ID)
 	if err != nil || !matched || created.DisplayName != "Ann Lee" || created.PepperID != "p1" || created.ID == "" {
 		t.Fatalf("created %+v: %v %v", created, matched, err)
 	}
@@ -178,7 +178,8 @@ func TestResetSetsPassword(t *testing.T) {
 		len(store.resetHashes) != 1 {
 		t.Fatalf("reset = %d", response.StatusCode)
 	}
-	if matched, err := password.Verify(store.resetHashes[0], []byte(goodPassword), options.Peppers["p1"]); err != nil ||
+	if matched, err := password.Verify(store.resetHashes[0], []byte(goodPassword), options.Peppers["p1"],
+		"acct-annabel@x.test"); err != nil ||
 		!matched {
 		t.Fatal("stored hash does not match")
 	}

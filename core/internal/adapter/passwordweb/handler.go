@@ -22,8 +22,8 @@ import (
 // Store is the storage the pages use (meshpass.Store).
 type Store interface {
 	ReadLogin(ctx context.Context, normalized string) (meshpass.LoginRecord, bool, error)
-	ReadEmailToken(ctx context.Context, tokenDigest []byte, purpose string, now time.Time) (
-		email, normalized string, found bool, err error)
+	ReadEmailToken(ctx context.Context, tokenDigest []byte, purpose string, now time.Time) (meshpass.EmailLink, bool,
+		error)
 	ThrottleHit(ctx context.Context, key []byte, windowStart time.Time) (int, error)
 	ThrottleForgive(ctx context.Context, key []byte, windowStart time.Time) error
 	ThrottleClear(ctx context.Context, key []byte) error
@@ -33,8 +33,8 @@ type Store interface {
 	CompleteRegistration(ctx context.Context, tokenDigest []byte, now time.Time, account meshpass.NewAccount) (
 		meshpass.Registered, error)
 	RequestReset(ctx context.Context, request meshpass.ResetRequest) error
-	CompleteReset(ctx context.Context, tokenDigest []byte, now time.Time, passwordHash, pepperID string,
-		noticeExpiresAt time.Time) (string, error)
+	CompleteReset(ctx context.Context, tokenDigest []byte, accountID string, now time.Time, passwordHash,
+		pepperID string, noticeExpiresAt time.Time) (string, error)
 }
 
 // Turnstile checks a Cloudflare Turnstile answer.

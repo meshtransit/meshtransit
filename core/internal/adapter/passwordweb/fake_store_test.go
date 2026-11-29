@@ -26,7 +26,7 @@ type fakeStore struct {
 }
 
 type fakeLink struct {
-	purpose, email, normalized string
+	purpose, email, normalized, accountID string
 }
 
 func newFakeStore() *fakeStore {
@@ -45,14 +45,14 @@ func (store *fakeStore) ReadLogin(_ context.Context, normalized string) (meshpas
 }
 
 func (store *fakeStore) ReadEmailToken(_ context.Context, digest []byte, purpose string, _ time.Time) (
-	string, string, bool, error) {
+	meshpass.EmailLink, bool, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	link, ok := store.links[string(digest)]
 	if !ok || link.purpose != purpose {
-		return "", "", false, nil
+		return meshpass.EmailLink{}, false, nil
 	}
-	return link.email, link.normalized, true, nil
+	return meshpass.EmailLink{Email: link.email, Normalized: link.normalized, AccountID: link.accountID}, true, nil
 }
 
 func (store *fakeStore) ThrottleHit(_ context.Context, key []byte, _ time.Time) (int, error) {
@@ -122,16 +122,19 @@ func (store *fakeStore) RequestReset(_ context.Context, request meshpass.ResetRe
 	return nil
 }
 
-func (store *fakeStore) CompleteReset(_ context.Context, digest []byte, _ time.Time, passwordHash, _ string,
-	_ time.Time) (string, error) {
+func (store *fakeStore) CompleteReset(_ context.Context, digest []byte, accountID string, _ time.Time,
+	passwordHash, _ string, _ time.Time) (string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if store.completeErr != nil {
 		return "", store.completeErr
 	}
+	if link := store.links[string(digest)]; link.accountID != accountID {
+		return "", meshpass.ErrLinkInvalid
+	}
 	delete(store.links, string(digest))
 	store.resetHashes = append(store.resetHashes, passwordHash)
-	return "account", nil
+	return accountID, nil
 }
 
 type fakeTurnstile struct{ pass bool }

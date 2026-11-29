@@ -94,14 +94,14 @@ func (handler *Handler) completeReset(response http.ResponseWriter, request *htt
 		handler.render(response, http.StatusBadRequest, form)
 		return
 	}
-	encoded, ok := handler.hash(request, secret)
+	encoded, ok := handler.hash(request, secret, link.accountID)
 	if !ok {
 		busy(response)
 		return
 	}
 	// The store queues a "password changed" notice to the account's address.
 	now := handler.options.Now()
-	_, err := handler.options.Store.CompleteReset(request.Context(), link.digest, now, encoded,
+	_, err := handler.options.Store.CompleteReset(request.Context(), link.digest, link.accountID, now, encoded,
 		handler.options.ActivePepper, now.Add(noticeLife))
 	switch {
 	case errors.Is(err, meshpass.ErrLinkInvalid):

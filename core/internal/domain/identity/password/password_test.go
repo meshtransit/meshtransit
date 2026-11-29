@@ -83,30 +83,36 @@ func TestHashVerifyAndRehash(t *testing.T) {
 	}
 	// The same password in NFC and NFD (and a compatibility form) is one
 	// password.
-	nfc, _ := Hash([]byte("caf\u00e9 correct horse"), pepper)
-	if ok, err := Verify(nfc, []byte("cafe\u0301 correct horse"), pepper); err != nil || !ok {
+	nfc, _ := Hash([]byte("caf\u00e9 correct horse"), pepper, "acct-a")
+	if ok, err := Verify(nfc, []byte("cafe\u0301 correct horse"), pepper, "acct-a"); err != nil || !ok {
 		t.Fatalf("NFD did not match NFC: %v", err)
 	}
-	if _, err := Verify(nfc, []byte("x"), nil); !errors.Is(err, ErrInvalidPepper) {
+	if _, err := Verify(nfc, []byte("x"), nil, "acct-a"); !errors.Is(err, ErrInvalidPepper) {
 		t.Fatalf("a missing pepper was not refused: %v", err)
 	}
-	encoded, err := Hash([]byte("correct horse battery"), pepper)
+	encoded, err := Hash([]byte("correct horse battery"), pepper, "acct-a")
 	if err != nil || !strings.HasPrefix(encoded, "$argon2id$v=19$m=65536,t=3,p=1$") {
 		t.Fatalf("hash = %q, %v", encoded, err)
 	}
-	if ok, err := Verify(encoded, []byte("correct horse battery"), pepper); err != nil || !ok {
+	if ok, err := Verify(encoded, []byte("correct horse battery"), pepper, "acct-a"); err != nil || !ok {
 		t.Fatalf("right password refused: %v", err)
 	}
-	if ok, _ := Verify(encoded, []byte("correct horse batterz"), pepper); ok {
+	if ok, _ := Verify(encoded, []byte("correct horse batterz"), pepper, "acct-a"); ok {
 		t.Fatal("wrong password accepted")
 	}
-	if ok, _ := Verify(encoded, []byte("correct horse battery"), other); ok {
+	if ok, _ := Verify(encoded, []byte("correct horse battery"), pepper, "acct-b"); ok {
+		t.Error("a hash made for one account checked for another")
+	}
+	if _, err := Hash([]byte("correct horse battery"), pepper, ""); !errors.Is(err, ErrInvalidAccount) {
+		t.Error("a hash without its account was made")
+	}
+	if ok, _ := Verify(encoded, []byte("correct horse battery"), other, "acct-a"); ok {
 		t.Fatal("another pepper accepted the password")
 	}
 	if NeedsRehash(encoded, "pepper-1", "pepper-1") || !NeedsRehash(encoded, "pepper-1", "pepper-2") {
 		t.Fatal("rehash decision wrong")
 	}
-	if ok, err := Verify(DummyHash(), []byte("anything"), pepper); err != nil || ok {
+	if ok, err := Verify(DummyHash(), []byte("anything"), pepper, "acct-a"); err != nil || ok {
 		t.Fatalf("dummy hash: %v, %v", ok, err)
 	}
 	for _, broken := range []string{"", "$argon2i$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAA",
@@ -116,7 +122,7 @@ func TestHashVerifyAndRehash(t *testing.T) {
 		"$argon2id$v=19$m=65536,t=10,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		"$argon2id$v=19$m=65536,t=3,p=1junk$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		"$argon2id$v=19$m=065536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
-		if _, err := Verify(broken, []byte("x"), pepper); !errors.Is(err, ErrInvalidHash) {
+		if _, err := Verify(broken, []byte("x"), pepper, "acct-a"); !errors.Is(err, ErrInvalidHash) {
 			t.Errorf("%q verified", broken)
 		}
 	}
@@ -170,11 +176,11 @@ func TestPasswordBytesLeftIntact(t *testing.T) {
 		secret := []byte(typed)
 		policy := Policy{MinimumLength: FloorMinimumLength, Breached: noneBreached{}}
 		_ = policy.Check(secret, Email{Normalized: "ann@x.test"}, "Ann")
-		encoded, err := Hash(secret, pepper)
+		encoded, err := Hash(secret, pepper, "acct-a")
 		if err != nil || string(secret) != typed {
 			t.Fatalf("%q: hash changed the input (%q), %v", typed, secret, err)
 		}
-		if matched, err := Verify(encoded, secret, pepper); err != nil || !matched || string(secret) != typed {
+		if matched, err := Verify(encoded, secret, pepper, "acct-a"); err != nil || !matched || string(secret) != typed {
 			t.Fatalf("%q: verify %v %v, input %q", typed, matched, err, secret)
 		}
 	}
@@ -183,3 +189,16 @@ func TestPasswordBytesLeftIntact(t *testing.T) {
 type noneBreached struct{}
 
 func (noneBreached) Contains([]byte) bool { return false }
+
+func TestAccountIDFor(t *testing.T) {
+	t.Parallel()
+	first := AccountIDFor(bytes.Repeat([]byte{1}, 32))
+	// Known answer (computed independently); the store derives the same.
+	if first != "156cef43-a6f2-474f-8544-f7ef3265d496" {
+		t.Fatalf("account ID derivation changed: %s", first)
+	}
+	if len(first) != 36 || first[14] != '4' || !strings.ContainsRune("89ab", rune(first[19])) ||
+		first != AccountIDFor(bytes.Repeat([]byte{1}, 32)) || first == AccountIDFor(bytes.Repeat([]byte{2}, 32)) {
+		t.Fatalf("account ID %q", first)
+	}
+}

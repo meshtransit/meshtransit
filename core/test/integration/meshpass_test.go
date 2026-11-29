@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"meshtransit.net/core/internal/adapter/meshpass"
+	"meshtransit.net/core/internal/domain/identity/password"
 	"meshtransit.net/core/internal/platform/config"
 )
 
@@ -138,10 +139,16 @@ func assertMeshpassRegistration(ctx context.Context, t *testing.T, owner *pgx.Co
     '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA', 'pepper-1')`, token, now.Add(time.Minute), id).Scan(&account)
 		return account, err
 	}
-	if _, err := complete(mpDigest("t1"), "01890f00-0000-7000-8000-00000000e001"); err != nil {
-		t.Fatalf("complete registration: %v", err)
+	// The account ID is derived from the link's digest; any other is refused
+	// and leaves the link unspent.
+	if _, err := complete(mpDigest("t1"), "01890f00-0000-7000-8000-00000000e001"); mpState(t, err) != "MTP01" {
+		t.Fatalf("a chosen account ID was taken: %v", err)
 	}
-	if _, err := complete(mpDigest("t1"), "01890f00-0000-7000-8000-00000000e002"); mpState(t, err) != "MTP01" {
+	if id, err := complete(mpDigest("t1"), password.AccountIDFor(mpDigest("t1"))); err != nil ||
+		id != password.AccountIDFor(mpDigest("t1")) {
+		t.Fatalf("complete registration: %s, %v", id, err)
+	}
+	if _, err := complete(mpDigest("t1"), password.AccountIDFor(mpDigest("t1"))); mpState(t, err) != "MTP01" {
 		t.Fatalf("token spent twice: %v", err)
 	}
 	// A known email gets a reset token and an "already registered" mail: the
@@ -174,8 +181,8 @@ FROM meshpass.email_token AS t, LATERAL (SELECT template, expires_at FROM meshpa
 		errs := mpRace(ctx, t, open, 2, func(conn *pgx.Conn, index int) error {
 			var id string
 			return conn.QueryRow(ctx, `SELECT id::TEXT FROM meshpass.complete_registration_v1($1, $2,
-    pg_catalog.uuidv7(), 'Race', '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA', 'pepper-1')`,
-				mpDigest(tokens[index]), now.Add(time.Minute)).Scan(&id)
+    $3::UUID, 'Race', '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA', 'pepper-1')`,
+				mpDigest(tokens[index]), now.Add(time.Minute), password.AccountIDFor(mpDigest(tokens[index]))).Scan(&id)
 		})
 		mpExpectOne(t, errs, "MTP01", "MTP02")
 	}
@@ -186,8 +193,8 @@ FROM meshpass.email_token AS t, LATERAL (SELECT template, expires_at FROM meshpa
 	mpExpectOne(t, mpRace(ctx, t, open, 2, func(conn *pgx.Conn, _ int) error {
 		var id string
 		return conn.QueryRow(ctx, `SELECT id::TEXT FROM meshpass.complete_registration_v1($1, $2,
-    pg_catalog.uuidv7(), 'Twice', '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA', 'pepper-1')`,
-			mpDigest("twice"), now.Add(time.Minute)).Scan(&id)
+    $3::UUID, 'Twice', '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA', 'pepper-1')`,
+			mpDigest("twice"), now.Add(time.Minute), password.AccountIDFor(mpDigest("twice"))).Scan(&id)
 	}), "MTP01")
 	// The hour cap (3) stops the fourth mail to one recipient.
 	var before, after int
@@ -280,7 +287,7 @@ func mpExpectOne(t *testing.T, errs []error, allowed ...string) {
 func assertMeshpassLoginCode(ctx context.Context, t *testing.T, owner *pgx.Conn) {
 	t.Helper()
 	now := time.Date(2026, 11, 29, 11, 0, 0, 0, time.UTC)
-	account := "01890f00-0000-7000-8000-00000000e001"
+	account := password.AccountIDFor(mpDigest("t1"))
 	if _, err := owner.Exec(ctx, `SELECT meshpass.issue_login_code_v1($1, 'req-1', 'password', $2, $3, $4)`,
 		mpDigest("code"), mpDigest("browser"), account, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
@@ -334,18 +341,29 @@ func assertMeshpassReset(ctx context.Context, t *testing.T, owner *pgx.Conn, ope
 		mpDigest("reset-nobody")).Scan(&counted, &links); err != nil || counted != 1 || links != 0 {
 		t.Fatalf("unknown address: cap %d, links %d, %v", counted, links, err)
 	}
+	var ann string
+	if err := owner.QueryRow(ctx, `SELECT id::TEXT FROM meshpass.account WHERE email_normalized = 'ann@x.test'`).
+		Scan(&ann); err != nil {
+		t.Fatal(err)
+	}
 	reset := func(token string) error {
-		_, err := owner.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2,
-    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3)`, mpDigest(token), now.Add(time.Minute),
+		_, err := owner.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2::UUID, $3,
+    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $4)`, mpDigest(token), ann, now.Add(time.Minute),
 			now.Add(24*time.Hour))
 		return err
+	}
+	// A hash made for another account never goes on this one's link.
+	if _, err := owner.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, gen_random_uuid(), $2,
+    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3)`, mpDigest("reset-1"), now.Add(time.Minute),
+		now.Add(24*time.Hour)); mpState(t, err) != "MTP01" {
+		t.Fatalf("a reset for another account was taken: %v", err)
 	}
 	// Two links of one account used at once: one wins, the other finds its
 	// link retired (MTP01), never a deadlock.
 	mpExpectOne(t, mpRace(ctx, t, open, 2, func(conn *pgx.Conn, index int) error {
-		_, err := conn.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2,
-    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $3)`, mpDigest([]string{"reset-1", "reset-2"}[index]),
-			now.Add(time.Minute), now.Add(24*time.Hour))
+		_, err := conn.Exec(ctx, `SELECT meshpass.complete_reset_v1($1, $2::UUID, $3,
+    '$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3', 'pepper-1', $4)`, mpDigest([]string{"reset-1", "reset-2"}[index]),
+			ann, now.Add(time.Minute), now.Add(24*time.Hour))
 		return err
 	}), "MTP01")
 	if err := reset("reset-1"); mpState(t, err) != "MTP01" {
@@ -457,7 +475,7 @@ func assertMeshpassOutbox(ctx context.Context, t *testing.T, owner *pgx.Conn, op
 func assertMeshpassHardening(ctx context.Context, t *testing.T, owner *pgx.Conn) {
 	t.Helper()
 	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
-	account := "01890f00-0000-7000-8000-00000000e001"
+	account := password.AccountIDFor(mpDigest("t1"))
 	if _, err := owner.Exec(ctx, `UPDATE meshpass.account SET state = 'disabled' WHERE id = $1`, account); err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +587,7 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	}
 	// #nosec G101 -- a synthetic Argon2id string, not a credential.
 	registered, err := store.CompleteRegistration(ctx, mpDigest("st1"), now, meshpass.NewAccount{
-		ID: "01890f00-0000-7000-8000-00000000e101", DisplayName: "Store",
+		ID: password.AccountIDFor(mpDigest("st1")), DisplayName: "Store",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"})
 	if err != nil || registered.Email != "Store@x.test" || string(registered.InvitationDigest) != string(mpDigest("invite")) {
 		t.Fatalf("registered = %+v, %v", registered, err)
@@ -579,7 +597,7 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	}
 	// #nosec G101 -- a synthetic Argon2id string, not a credential.
 	if _, err := store.CompleteRegistration(ctx, mpDigest("st1"), now, meshpass.NewAccount{
-		ID: "01890f00-0000-7000-8000-00000000e102", DisplayName: "Again",
+		ID: password.AccountIDFor(mpDigest("st1")), DisplayName: "Again",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"}); !errors.Is(err,
 		meshpass.ErrLinkInvalid) {
 		t.Fatalf("spent link: %v", err)
@@ -589,7 +607,7 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	}
 	// #nosec G101 -- a synthetic Argon2id string, not a credential.
 	if _, err := store.CompleteRegistration(ctx, mpDigest("st-plain"), now, meshpass.NewAccount{
-		ID: "01890f00-0000-7000-8000-00000000e103", DisplayName: "Plain",
+		ID: password.AccountIDFor(mpDigest("st-plain")), DisplayName: "Plain",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"}); err != nil {
 		t.Fatalf("complete without an invitation: %v", err)
 	}
@@ -646,36 +664,37 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 		Caps: caps("store-r")}); err != nil {
 		t.Fatal(err)
 	}
-	if email, normalized, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
-		now.Add(time.Minute)); err != nil || !found || email != "Store@x.test" || normalized != "store@x.test" {
-		t.Fatalf("read reset link: %q %q %v %v", email, normalized, found, err)
+	if link, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+		now.Add(time.Minute)); err != nil || !found || link.Email != "Store@x.test" ||
+		link.Normalized != "store@x.test" || link.AccountID != registered.ID {
+		t.Fatalf("read reset link: %+v %v %v", link, found, err)
 	}
-	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeRegister,
+	if _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeRegister,
 		now.Add(time.Minute)); err != nil || found {
 		t.Fatalf("a reset link read as a register link: %v", err)
 	}
-	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+	if _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
 		now.Add(31*time.Minute)); err != nil || found {
 		t.Fatalf("an expired reset link still reads: %v", err)
 	}
 	mpSetAccountState(ctx, t, tx, registered.ID, "disabled")
-	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+	if _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
 		now.Add(time.Minute)); err != nil || found {
 		t.Fatalf("a disabled account's reset link reads: %v", err)
 	}
 	mpSetAccountState(ctx, t, tx, registered.ID, "active")
-	if id, err := store.CompleteReset(ctx, mpDigest("st-r"), now.Add(time.Minute),
+	if id, err := store.CompleteReset(ctx, mpDigest("st-r"), registered.ID, now.Add(time.Minute),
 		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3", "pepper-1", now.Add(24*time.Hour)); err != nil ||
 		id != registered.ID {
 		t.Fatalf("reset: %s, %v", id, err)
 	}
-	if _, _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
+	if _, found, err := store.ReadEmailToken(ctx, mpDigest("st-r"), meshpass.PurposeReset,
 		now.Add(2*time.Minute)); err != nil || found {
 		t.Fatalf("a spent reset link still reads: %v", err)
 	}
 	events, err := store.ClaimCredentialEvents(ctx, now.Add(time.Hour), time.Minute, 10)
-	if err != nil || len(events) == 0 {
-		t.Fatalf("events: %d, %v", len(events), err)
+	if err != nil || len(events) == 0 || len(events[0].EventID) != 36 {
+		t.Fatalf("events: %+v, %v", events, err)
 	}
 	if err := store.MarkCredentialEventDelivered(ctx, events[0].ID, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
@@ -695,6 +714,19 @@ func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.
 	if err := tx.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM meshpass.mail_outbox
 WHERE template = 'password_changed' AND recipient = 'Store@x.test'`).Scan(&notices); err != nil || notices != 0 {
 		t.Fatalf("%d password-changed notices left after deletion, %v", notices, err)
+	}
+	// A deleted account's ID is never taken again: the ID comes from the
+	// link's digest, so no new link can name it.
+	if err := store.RequestRegistration(ctx, meshpass.RegistrationRequest{Email: "taker@x.test",
+		Normalized: "taker@x.test", TokenDigest: mpDigest("st-taker"), ExpiresAt: now.Add(time.Hour), Now: now,
+		RecipientDigest: mpDigest("r:taker"), PayloadEnc: []byte{1}, Caps: caps("taker")}); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G101 -- a synthetic Argon2id string, not a credential.
+	if _, err := store.CompleteRegistration(ctx, mpDigest("st-taker"), now, meshpass.NewAccount{
+		ID: registered.ID, DisplayName: "Taker", PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA",
+		PepperID: "pepper-1"}); !errors.Is(err, meshpass.ErrLinkInvalid) {
+		t.Fatalf("a deleted account's ID was taken again: %v", err)
 	}
 }
 

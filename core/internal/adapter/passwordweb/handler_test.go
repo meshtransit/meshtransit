@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"meshtransit.net/core/internal/adapter/meshpass"
 	"meshtransit.net/core/internal/domain/identity/password"
 )
 
@@ -280,6 +281,11 @@ func knownLink(store *fakeStore, purpose, email string) string {
 	if err != nil {
 		panic(err)
 	}
-	store.links[string(sum[:])] = fakeLink{purpose: purpose, email: email, normalized: strings.ToLower(email)}
+	account := ""
+	if purpose == meshpass.PurposeReset {
+		account = "acct-" + strings.ToLower(email)
+	}
+	store.links[string(sum[:])] = fakeLink{purpose: purpose, email: email, normalized: strings.ToLower(email),
+		accountID: account}
 	return token
 }

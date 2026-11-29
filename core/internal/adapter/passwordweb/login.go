@@ -155,11 +155,12 @@ func (handler *Handler) checkPassword(request *http.Request, email password.Emai
 			return meshpass.LoginRecord{}, false, err
 		}
 	}
-	encoded, pepper := password.DummyHash(), handler.options.Peppers[handler.options.ActivePepper]
+	encoded, pepper, account := password.DummyHash(), handler.options.Peppers[handler.options.ActivePepper],
+		"00000000-0000-4000-8000-000000000000"
 	if found {
-		encoded, pepper = record.PasswordHash, handler.options.Peppers[record.PepperID]
+		encoded, pepper, account = record.PasswordHash, handler.options.Peppers[record.PepperID], record.ID
 	}
-	matched, err := password.Verify(encoded, secret, pepper)
+	matched, err := password.Verify(encoded, secret, pepper, account)
 	if err != nil && found {
 		// An unreadable hash or a dropped pepper: the person sees a refusal,
 		// the operator a log line.
@@ -200,7 +201,7 @@ func (handler *Handler) finishLogin(response http.ResponseWriter, request *http.
 }
 
 func (handler *Handler) rehash(ctx context.Context, record meshpass.LoginRecord, secret []byte, now time.Time) {
-	rehashed, err := password.Hash(secret, handler.options.Peppers[handler.options.ActivePepper])
+	rehashed, err := password.Hash(secret, handler.options.Peppers[handler.options.ActivePepper], record.ID)
 	if err == nil {
 		_, err = handler.options.Store.UpdatePasswordHash(ctx, record.ID, record.PasswordHash, rehashed,
 			handler.options.ActivePepper, now)

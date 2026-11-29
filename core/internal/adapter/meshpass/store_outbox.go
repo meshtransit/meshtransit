@@ -50,6 +50,7 @@ func (store *Store) MarkMailFailed(ctx context.Context, mail Mail, next time.Tim
 // CredentialEvent is one leased credential change to tell Core about.
 type CredentialEvent struct {
 	ID                   int64
+	EventID              string
 	AccountID            string
 	Kind                 string
 	CredentialsChangedAt time.Time
@@ -59,14 +60,15 @@ type CredentialEvent struct {
 // ClaimCredentialEvents leases up to limit due events.
 func (store *Store) ClaimCredentialEvents(ctx context.Context, now time.Time, lease time.Duration, limit int) (
 	[]CredentialEvent, error) {
-	rows, err := store.db.Query(ctx, `SELECT id, account_id::TEXT, kind, credentials_changed_at, attempts
-FROM meshpass.claim_credential_events_v1($1, $2, $3)`, now, lease, limit)
+	rows, err := store.db.Query(ctx, `SELECT id, event_id::TEXT, account_id::TEXT, kind, credentials_changed_at,
+    attempts FROM meshpass.claim_credential_events_v1($1, $2, $3)`, now, lease, limit)
 	if err != nil {
 		return nil, storeError(err)
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CredentialEvent, error) {
 		var event CredentialEvent
-		err := row.Scan(&event.ID, &event.AccountID, &event.Kind, &event.CredentialsChangedAt, &event.Attempts)
+		err := row.Scan(&event.ID, &event.EventID, &event.AccountID, &event.Kind, &event.CredentialsChangedAt,
+			&event.Attempts)
 		return event, err
 	})
 	return events, storeError(err)
