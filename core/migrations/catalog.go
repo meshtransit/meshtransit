@@ -759,6 +759,13 @@ func Catalog() []Migration {
 			apiKeyCreationNeedsStepUpSQL),
 		newMigration(329, "API key access levels, the database clock, a person's key limit, the audit credential in SQL",
 			apiKeyAccessAndCredentialSQL),
+		newMigration(330, "The worker ends expired API keys and keys whose standing ended for good",
+			apiKeySweepSQL),
+		newMigration(331, "Devices enrolled through a revoked API key are removed",
+			apiKeyDeviceRevocationSQL),
+		newMigration(332, "Seal v3 covers the API key behind an audit event; keys may export audit",
+			auditSealV3SQL),
+		newMigration(333, "A Deployment entitlement may carry the api_keys capability", entitlementAPIKeysSQL),
 	}
 }
 
@@ -1525,3 +1532,15 @@ var apiKeyCreationNeedsStepUpSQL string
 
 //go:embed 000329_api_key_access_and_credential.up.sql
 var apiKeyAccessAndCredentialSQL string
+
+//go:embed 000330_api_key_sweep.up.sql
+var apiKeySweepSQL string
+
+//go:embed 000331_api_key_device_revocation.up.sql
+var apiKeyDeviceRevocationSQL string
+
+//go:embed 000332_audit_seal_v3.up.sql
+var auditSealV3SQL string
+
+//go:embed 000333_entitlement_api_keys_capability.up.sql
+var entitlementAPIKeysSQL string

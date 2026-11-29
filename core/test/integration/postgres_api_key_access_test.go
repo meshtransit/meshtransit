@@ -92,7 +92,9 @@ WHERE key_permission.key_access = 'write' ORDER BY 1`)
 	var reads int
 	if err := admin.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM mesh.api_key_permission AS key_permission
 JOIN mesh.permission AS permission ON permission.id = key_permission.permission_id
-WHERE key_permission.key_access = 'read' AND permission.risk_class <> 'read'`).Scan(&reads); err != nil || reads != 0 {
+WHERE key_permission.key_access = 'read' AND permission.risk_class <> 'read'
+  -- Exporting audit only reads it, so a read-only key may (schema 332).
+  AND permission.permission_key <> 'audit.export'`).Scan(&reads); err != nil || reads != 0 {
 		t.Fatalf("read-only key permissions outside the read class: %d, %v", reads, err)
 	}
 }

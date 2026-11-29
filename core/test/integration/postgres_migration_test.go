@@ -581,6 +581,7 @@ func TestPostgreSQLMigrations(t *testing.T) {
 	assertPostgreSQLAPIKeyOperations(ctx, t, adminConnection, managementRBACAccountSessionFixture(t))
 	assertPostgreSQLAPIKeyEnrollment(ctx, t, adminConnection, managementRBACAccountSessionFixture(t))
 	assertPostgreSQLAPIKeyAccess(ctx, t, adminConnection, managementRBACAccountSessionFixture(t))
+	assertPostgreSQLAPIKeyWorkers(ctx, t, adminConnection, managementRBACAccountSessionFixture(t))
 	// Last, so every evidence writer exercised above is covered.
 	assertAuditSealV2(ctx, t, adminConnection)
 	assertAuditStreamLoad(ctx, t, adminConnection, adminConfig)

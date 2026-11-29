@@ -4,11 +4,13 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"meshtransit.net/core/internal/domain/audit"
 	"meshtransit.net/core/internal/domain/identity/accountsession"
 )
 
@@ -50,9 +52,45 @@ func assertAuditCredentialInteractiveAndKey(ctx context.Context, t *testing.T, a
 		t.Fatalf("api key audit append: %v", err)
 	}
 	kind, credID, hashVer = readAuditCredentialTx(ctx, t, tx, evKey)
-	if kind == nil || *kind != "api_key" || credID == nil || *credID != keyID || hashVer != 2 {
-		t.Fatalf("api key event = (%v, %v, v%d), want ('api_key', %s, v2)", kind, credID, hashVer, keyID)
+	if kind == nil || *kind != "api_key" || credID == nil || *credID != keyID || hashVer != 3 {
+		t.Fatalf("api key event = (%v, %v, v%d), want ('api_key', %s, v3)", kind, credID, hashVer, keyID)
 	}
+	assertSealV3VerifiesInGo(ctx, t, tx, f.manager, f.workspace, evKey, keyID)
+}
+
+// assertSealV3VerifiesInGo reads the key's event as the list API returns it
+// and verifies seal v3 with the Go implementation (schema 332, TD-SEC-106).
+func assertSealV3VerifiesInGo(ctx context.Context, t *testing.T, tx pgx.Tx, reader, workspaceID,
+	eventID, keyID string) {
+	t.Helper()
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT mesh_ops.list_workspace_audit_events_v1(`+memberActorArgsSQL+`,
+    $2::UUID, NULL, pg_catalog.transaction_timestamp() - interval '1 hour',
+    pg_catalog.transaction_timestamp() + interval '1 hour', NULL, NULL, NULL, NULL, 'api_key.revoked', NULL,
+    NULL, NULL, NULL, NULL, 10)`+memberActorFromSQL+`WHERE session.public_id = $1::UUID`,
+		reader, workspaceID).Scan(&raw); err != nil {
+		t.Fatalf("list the key's audit events: %v", err)
+	}
+	var page struct {
+		Records []audit.Record `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("decode the audit page: %v", err)
+	}
+	for _, record := range page.Records {
+		if record.EventID != eventID {
+			continue
+		}
+		if record.RecordVersion != audit.RecordVersionCredential || record.ActorCredentialID != keyID ||
+			record.Integrity.HashVersion != audit.SealHashVersionCredential {
+			t.Fatalf("key event record = %+v", record)
+		}
+		if err := record.VerifySeal(); err != nil {
+			t.Fatalf("seal v3 from the database does not verify in Go: %v", err)
+		}
+		return
+	}
+	t.Fatalf("event %s not listed: %s", eventID, raw)
 }
 
 func assertAuditCredentialContextRefusals(ctx context.Context, t *testing.T, admin *pgx.Conn,

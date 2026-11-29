@@ -77,6 +77,9 @@ func (stub *apiKeyManagerStub) Read(context.Context, accountsession.Session, wor
 	return apiKeyStubKey(apikey.StateActive), nil
 }
 
+// CanCreate: the stub always holds a keyring.
+func (stub *apiKeyManagerStub) CanCreate() bool { return true }
+
 func (stub *apiKeyManagerStub) Revoke(_ context.Context, _ accountsession.Session,
 	request apikey.RevokeRequest) (apikey.Key, error) {
 	stub.revoked = append(stub.revoked, request)

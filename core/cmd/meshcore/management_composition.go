@@ -501,6 +501,7 @@ func composeManagementAPIWithKeys(
 		NetworkDeletion:       reads.networks,
 		WorkspaceRoles:        reads.members,
 		AuditHistory:          reads.auditTrail,
+		AuditExports:          reads.auditExports,
 		BearerDocumentOnly:    true,
 	})
 	if err != nil {

@@ -128,3 +128,64 @@ func TestLegacyRecordHasNoSealMaterial(t *testing.T) {
 		t.Fatalf("SealMaterial(legacy) error = %v", err)
 	}
 }
+
+// credentialRecord is the vector record made with an API key: version 3.
+func credentialRecord(t *testing.T) audit.Record {
+	t.Helper()
+	record := sealVectorRecord(t)
+	record.RecordVersion = audit.RecordVersionCredential
+	record.Integrity.HashVersion = audit.SealHashVersionCredential
+	record.ActorCredentialKind = audit.CredentialAPIKey
+	record.ActorCredentialID = "01928f6e-7a10-7000-8000-000000000008"
+	return record
+}
+
+func TestSealV3BindsTheCredential(t *testing.T) {
+	t.Parallel()
+	record := credentialRecord(t)
+	material, err := record.SealMaterial()
+	if err != nil {
+		t.Fatalf("SealMaterial(v3) error = %v", err)
+	}
+	seal, err := audit.Seal(material)
+	if err != nil || hex.EncodeToString(seal[:]) == sealVectorHex {
+		t.Fatalf("Seal(v3) = %x, %v; must differ from the v2 vector", seal, err)
+	}
+	record.Integrity.Seal = hex.EncodeToString(seal[:])
+	if err := record.VerifySeal(); err != nil {
+		t.Fatalf("VerifySeal(v3) error = %v", err)
+	}
+	other := record
+	other.ActorCredentialID = "01928f6e-7a10-7000-8000-000000000009"
+	if err := other.VerifySeal(); !errors.Is(err, audit.ErrInvalidRecord) {
+		t.Fatalf("a changed credential still verifies: %v", err)
+	}
+	// Dropping the credential cannot pass the record off as seal v2.
+	stripped := record
+	stripped.ActorCredentialKind, stripped.ActorCredentialID = "", ""
+	if err := stripped.VerifySeal(); !errors.Is(err, audit.ErrInvalidRecord) {
+		t.Fatalf("a record stripped of its credential verifies: %v", err)
+	}
+	stripped.RecordVersion, stripped.Integrity.HashVersion = audit.RecordVersion, audit.SealHashVersion
+	if err := stripped.VerifySeal(); !errors.Is(err, audit.ErrInvalidRecord) {
+		t.Fatalf("a v3 seal verifies as v2 without its credential: %v", err)
+	}
+}
+
+func TestRecordVersionsMustAgree(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*audit.Record){
+		"v2 record with a credential":  func(r *audit.Record) { r.RecordVersion = audit.RecordVersion },
+		"v3 record sealed with v2":     func(r *audit.Record) { r.Integrity.HashVersion = audit.SealHashVersion },
+		"another credential kind":      func(r *audit.Record) { r.ActorCredentialKind = "token" },
+		"a credential without an ID":   func(r *audit.Record) { r.ActorCredentialID = "" },
+		"an ID in another spelling":    func(r *audit.Record) { r.ActorCredentialID = "01928F6E-7A10-7000-8000-000000000008" },
+		"a v3 record without the kind": func(r *audit.Record) { r.ActorCredentialKind = "" },
+	} {
+		record := credentialRecord(t)
+		mutate(&record)
+		if _, err := record.SealMaterial(); !errors.Is(err, audit.ErrInvalidRecord) {
+			t.Errorf("%s: SealMaterial() error = %v", name, err)
+		}
+	}
+}

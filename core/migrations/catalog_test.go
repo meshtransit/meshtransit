@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 329 {
-		t.Fatalf("len(Catalog()) = %d, want 329", len(catalog))
+	if len(catalog) != 333 {
+		t.Fatalf("len(Catalog()) = %d, want 333", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 329 {
-		t.Fatalf("LatestVersion() = %d, want 329", LatestVersion())
+	if LatestVersion() != 333 {
+		t.Fatalf("LatestVersion() = %d, want 333", LatestVersion())
 	}
 }
 
@@ -9735,6 +9735,105 @@ func TestMigration329APIKeyAccessAndCredential(t *testing.T) {
 	}
 	if strings.Contains(sql, "TO mesh_runtime") || strings.Contains(sql, "LOCK TABLE") {
 		t.Error("schema 329 grants to a login or locks a table")
+	}
+}
+
+// Schema 330 (V1-80 debt T1b): the worker ends expired and lapsed keys, one
+// a step, under the key's row lock, with system evidence.
+func TestMigration330APIKeySweep(t *testing.T) {
+	t.Parallel()
+	sql := migrationVersion(t, 330).SQL
+	step := functionBody(t, sql, "mesh_ops.api_key_sweep_step_internal_v1(")
+	for _, want := range []string{"FOR UPDATE SKIP LOCKED", "mesh_ops.api_key_end_reason_internal_v1(v_session.id, v_now)",
+		"mesh_audit.lock_workspace_stream_head(v_deployment, v_workspace)"} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the sweep step lacks %q", want)
+		}
+	}
+	// The re-check and the lock come before the update; the audit head after.
+	if strings.Index(step, "FOR UPDATE SKIP LOCKED") > strings.Index(step, "UPDATE mesh.account_session") ||
+		strings.Index(step, "UPDATE mesh.account_session") > strings.Index(step, "lock_workspace_stream_head") {
+		t.Error("the sweep step does not lock the key, then end it, then lock the audit head")
+	}
+	reason := functionBody(t, sql, "mesh_ops.api_key_end_reason_internal_v1(")
+	for _, want := range []string{"'absolute_expired'", "'deployment_recovery'", "'identity_unlinked'",
+		"'privilege_changed'", "'provider_recovery'", "'membership_removed'"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("the end reason lacks %s", want)
+		}
+	}
+	// A disabled route, provider or client only stops a key while it lasts.
+	for _, temporary := range []string{"workspace_identity_provider", "identity_provider_client", "minimum_assurance"} {
+		if strings.Contains(reason, temporary) {
+			t.Errorf("a key ends for good on %s", temporary)
+		}
+	}
+	assertWorkerOnlyGrants(t, sql, "330", []string{"prepare_api_key_sweep_step_v1", "finalize_api_key_sweep_step_v1",
+		"api_key_sweep_lag_v1"})
+}
+
+// Schema 331 (V1-80 debt T1c): Devices of keys revoked on purpose are removed.
+func TestMigration331APIKeyDeviceRevocation(t *testing.T) {
+	t.Parallel()
+	sql := migrationVersion(t, 331).SQL
+	enrolled := functionBody(t, sql, "mesh_ops.api_key_enrolled_devices_internal_v1(")
+	for _, want := range []string{"device.ownership = 'member'", "device.owner_principal_id = key_row.principal_id",
+		"credential.created_by_api_key_id = key_row.id"} {
+		if !strings.Contains(enrolled, want) {
+			t.Errorf("the enrolled Devices lack %q", want)
+		}
+	}
+	step := functionBody(t, sql, "mesh_ops.api_key_device_revocation_step_internal_v1(")
+	// Only a revocation on purpose removes Devices: never sign out everywhere.
+	if !strings.Contains(step, "session.end_reason = 'api_key_revoked'") ||
+		strings.Index(step, "mesh_ops.network_revision") > strings.Index(step, "FROM mesh.device AS device") {
+		t.Error("the Device step does not check the revocation, or locks the Device before its Network")
+	}
+	if !strings.Contains(sql, "BIGINT, UUID, UUID, UUID, UUID)\nTO mesh_api_rights;") {
+		t.Error("schema 331 does not grant revoke_api_key_v3 to the api group")
+	}
+	assertWorkerOnlyGrants(t, sql, "331", []string{"prepare_api_key_device_revocation_step_v1",
+		"finalize_api_key_device_revocation_step_v1", "api_key_device_revocation_lag_v1"})
+}
+
+// Schema 332 (V1-80 debt T3): seal v3 covers the credential; v2 events stay
+// byte for byte; list and export say which.
+func TestMigration332AuditSealV3(t *testing.T) {
+	t.Parallel()
+	sql := migrationVersion(t, 332).SQL
+	seal := functionBody(t, sql, "mesh_audit.seal_audit_event(")
+	for _, want := range []string{"CASE WHEN NEW.actor_credential_kind IS NULL THEN 2 ELSE 3 END",
+		"'meshtransit/audit-event/v' || v_version::TEXT",
+		"mesh_audit.audit_seal_field(pg_catalog.uuid_send(NEW.actor_credential_public_id))",
+		"NEW.hash_version := v_version;"} {
+		if !strings.Contains(seal, want) {
+			t.Errorf("the seal lacks %q", want)
+		}
+	}
+	for _, name := range []string{"list_workspace_audit_events_v1", "export_workspace_audit_events_v1"} {
+		body := functionBody(t, sql, "mesh_ops."+name+"(")
+		if !strings.Contains(body, "'record_version', CASE WHEN shown.hash_version = 3 THEN 3 ELSE 2 END") ||
+			!strings.Contains(body, "'actor_credential_id', shown.actor_credential_public_id") {
+			t.Errorf("%s does not record seal v3", name)
+		}
+	}
+	if !strings.Contains(sql, "WHERE permission.permission_key = 'audit.export'") ||
+		strings.Contains(sql, "LOCK TABLE") || strings.Contains(sql, "GRANT") {
+		t.Error("schema 332 does not open audit.export to keys, or grants or locks")
+	}
+}
+
+func assertWorkerOnlyGrants(t *testing.T, sql, version string, names []string) {
+	t.Helper()
+	grant := sql[strings.Index(sql, "GRANT EXECUTE ON FUNCTION"):]
+	for _, name := range names {
+		if !strings.Contains(grant, "mesh_ops."+name+"(") {
+			t.Errorf("schema %s does not grant %s", version, name)
+		}
+	}
+	if !strings.Contains(grant, "TO mesh_worker;") || strings.Contains(sql, "TO mesh_runtime") ||
+		strings.Contains(sql, "LOCK TABLE") {
+		t.Errorf("schema %s grants to a login, not the worker group, or locks a table", version)
 	}
 }
 

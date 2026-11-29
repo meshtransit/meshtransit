@@ -120,6 +120,9 @@ type Config struct {
 	NetworkDeletionWorker *NetworkDeletionWorkerConfig
 	// SignedOutDeviceWorker removes Devices signed out past their hold.
 	SignedOutDeviceWorker *SignedOutDeviceWorkerConfig
+	// APIKeyWorker ends expired and lapsed API keys and removes the Devices
+	// of keys revoked on purpose.
+	APIKeyWorker *APIKeyWorkerConfig
 	// KubernetesCAWorker keeps Kubernetes cluster CAs (K1a4 §17).
 	KubernetesCAWorker *KubernetesCAWorkerConfig
 	// EnforcementLedgerWorker records client enforcement evidence (R1-69).
@@ -243,6 +246,10 @@ func Load(lookup LookupFunc) (Config, error) {
 		return Config{}, err
 	}
 	signedOutDeviceWorkerConfig, err := loadSignedOutDeviceWorkerConfig(lookup, role)
+	if err != nil {
+		return Config{}, err
+	}
+	apiKeyWorkerConfig, err := loadAPIKeyWorkerConfig(lookup, role)
 	if err != nil {
 		return Config{}, err
 	}
@@ -497,6 +504,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		NetworkSummaryWorker:        networkSummaryWorkerConfig,
 		NetworkDeletionWorker:       networkDeletionWorkerConfig,
 		SignedOutDeviceWorker:       signedOutDeviceWorkerConfig,
+		APIKeyWorker:                apiKeyWorkerConfig,
 		KubernetesCAWorker:          kubernetesCAWorkerConfig,
 		EnforcementLedgerWorker:     enforcementLedgerWorkerConfig,
 		AuthExpiry:                  authExpiryConfig,

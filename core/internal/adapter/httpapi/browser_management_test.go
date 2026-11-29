@@ -199,7 +199,9 @@ func TestBrowserManagementReadsServerAuthoritativeDeploymentCapabilities(t *test
 	}
 	validProjection := body.DeploymentProfile == "self_hosted" && body.WorkspaceMode == "single" &&
 		body.MaxActiveWorkspaces == 1 && body.WorkspaceCreation == "bootstrap_only" &&
-		!body.CloudBilling && !body.PlatformOperations && body.CapabilityRevision == 7
+		!body.CloudBilling && !body.PlatformOperations && body.CapabilityRevision == 7 &&
+		// The fixture's API key manager holds a keyring: this Core makes keys.
+		body.APIKeys && strings.Contains(response.Body.String(), `"api_keys":true`)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
 		response.Header().Get("Set-Cookie") != "" || response.Header().Get("Www-Authenticate") != "" ||
 		fixture.auth != 1 || fixture.budgets != 2 || fixture.capabilityReads != 1 || !validProjection ||

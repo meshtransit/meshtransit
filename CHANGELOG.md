@@ -5,6 +5,41 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (schema 332, TD-SEC-106): an audit event made with an API key is sealed
+  with seal v3, which also covers the key (`actor_credential_kind`,
+  `actor_credential_id`); the list and export give it as record version 3.
+  Every other event keeps seal v2 byte for byte. `auditverify` checks both,
+  and CSV exports gain the two columns at the end. Keys may now export audit
+  (`GET /api/v1/workspaces/{id}/audit-exports` is in the public bearer
+  contract, read access). Deploy the Console with or before this Core; a Core
+  or Console from before it cannot read a page holding a version 3 record, so
+  rolling back below this image after the migration breaks those audit reads.
+- core (TD-CORE-166): the public bearer server serves exactly the operations
+  of the compiled `management_v1.json` and answers 404 to any other route,
+  before authentication and before a wrong method could name it.
+- core (schema 333, TD-CORE-163): an entitlement may carry the `api_keys`
+  capability (accepted, not enforced). The Console capabilities say
+  `api_keys` (this Core holds the key digest keyring); the Console hides its
+  API key page when it is false.
+- chart 0.2.46 (TD-OPS-39): `publicAPI.ingress` routes `/api/v1/` on a host
+  of its own (e.g. `api.<domain>`) to the api role's bearer server, with a
+  1 MiB body limit, no CORS, optional source ranges, and opens the api
+  https port to the ingress controller. It refuses the Console's host.
+- core (schemas 330–331, V1-80): on the worker role (on by default when the
+  worker knows its installation ID; `MESHTRANSIT_API_KEY_WORKER_ENABLED=false`
+  switches it off), API keys past their expiry become `expired`
+  (`api_key.expired`), and keys whose standing ended for good are revoked
+  (`api_key.ended`): a revoked, suspended or expired membership, a gone person
+  or sign-in identity, moved-on authority or sessions, a recovered identity
+  provider or Deployment. A renewed membership no longer revives an old key.
+  A suspended route, provider or client only pauses keys. Revoking a key on
+  purpose removes the Devices enrolled through its Enrollment keys that its
+  person still owns as member Devices (`device.revoked`, reason
+  `api_key_revoked`), within a poll; signing out everywhere keeps them. The
+  revoke answer carries `devices_to_revoke`. Keys revoked on purpose before
+  this release, still within their original expiry, lose their Devices too
+  once the worker runs. Metrics:
+  `meshtransit_api_keys_due`, `meshtransit_api_key_devices_due` and their lag.
 - kube-gateway chart 0.2.2: the rule refusing ServiceAccount token Secrets in
   the gateway's namespace is a policy of its own
   (`<cluster>-namespace-secrets`); in one policy with the pod rules every

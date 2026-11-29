@@ -62,7 +62,7 @@ func TestAuditListSerializesCredentials(t *testing.T) {
 func TestCompiledAPIKeyOperationsAdmitOnlyTheirWorkspace(t *testing.T) {
 	t.Parallel()
 	operations, err := openapi.APIKeyAllowedOperations()
-	if err != nil || len(operations) != 13 {
+	if err != nil || len(operations) != 14 {
 		t.Fatalf("compiled operations = %d, %v", len(operations), err)
 	}
 	keyID, _ := apikey.ParseID("01890f00-0000-7000-8000-000000000971")

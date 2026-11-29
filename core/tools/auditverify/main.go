@@ -1,6 +1,7 @@
 // Command auditverify checks a MeshTransit audit export without MeshCore.
 //
-// It recomputes seal v2 for every sealed record, checks that each audit
+// It recomputes seal v2 (or v3, for a record made with an API key) for every
+// sealed record, checks that each audit
 // stream in the export is a contiguous run of sequence numbers, and that
 // every sealed record links to the seal of the record before it. It uses
 // only the Go standard library and implements the seal from the
@@ -34,14 +35,16 @@ import (
 )
 
 const (
-	sealDomain   = "meshtransit/audit-event/v2\x00"
+	sealDomainV2 = "meshtransit/audit-event/v2\x00"
+	sealDomainV3 = "meshtransit/audit-event/v3\x00"
 	timeLayout   = "2006-01-02T15:04:05.000000Z"
 	maximumBytes = 64 << 20
 	sealed       = "sealed"
 	legacy       = "legacy_unsealed"
 )
 
-// record holds the fields seal v2 covers, as exported.
+// record holds the fields seal v2 covers, as exported, and the credential
+// seal v3 also covers (record version 3).
 type record struct {
 	EventID            string `json:"event_id"`
 	EventTime          string `json:"event_time"`
@@ -67,6 +70,8 @@ type record struct {
 		PreviousSeal string `json:"previous_seal"`
 		Seal         string `json:"seal"`
 	} `json:"integrity"`
+	ActorCredentialKind string `json:"actor_credential_kind"`
+	ActorCredentialID   string `json:"actor_credential_id"`
 }
 
 type document struct {
@@ -158,14 +163,19 @@ var csvColumns = []string{
 	"payload_version", "payload_canonical", "integrity_status", "hash_version", "previous_seal", "seal",
 }
 
+// csvCredentialColumns end an export written since seal v3 (schema 332).
+var csvCredentialColumns = []string{"actor_credential_kind", "actor_credential_id"}
+
 func parseCSV(content []byte) ([]record, error) {
 	reader := csv.NewReader(bytes.NewReader(content))
-	reader.FieldsPerRecord = len(csvColumns)
+	reader.FieldsPerRecord = 0
 	rows, err := reader.ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("read CSV export: %w", err)
 	}
-	if len(rows) == 0 || strings.Join(rows[0], ",") != strings.Join(csvColumns, ",") {
+	withCredential := strings.Join(append(append([]string{}, csvColumns...), csvCredentialColumns...), ",")
+	if len(rows) == 0 || (strings.Join(rows[0], ",") != strings.Join(csvColumns, ",") &&
+		strings.Join(rows[0], ",") != withCredential) {
 		return nil, errors.New("CSV header does not match the export format")
 	}
 	records := make([]record, 0, len(rows)-1)
@@ -184,6 +194,9 @@ func parseCSV(content []byte) ([]record, error) {
 			item.Integrity.HashVersion, hashErr = strconv.Atoi(row[21])
 		}
 		item.Integrity.PreviousSeal, item.Integrity.Seal = row[22], row[23]
+		if len(row) > len(csvColumns) {
+			item.ActorCredentialKind, item.ActorCredentialID = row[24], row[25]
+		}
 		if err := errors.Join(sequenceErr, versionErr, hashErr); err != nil {
 			return nil, fmt.Errorf("CSV row %d: %w", index+2, err)
 		}
@@ -232,7 +245,7 @@ func hashBytes(text string, optional bool) ([]byte, error) {
 	return value, nil
 }
 
-// seal recomputes seal v2 of one record.
+// seal recomputes seal v2 of one record, or v3 when it names a credential.
 func seal(item record) ([]byte, error) {
 	occurred, err := time.Parse(timeLayout, item.EventTime)
 	if err != nil {
@@ -246,7 +259,14 @@ func seal(item record) ([]byte, error) {
 		text     string
 		optional bool
 	}
-	encoded := []byte(sealDomain)
+	domain := sealDomainV2
+	switch {
+	case item.Integrity.HashVersion == 3 && item.ActorCredentialKind == "api_key":
+		domain = sealDomainV3
+	case item.ActorCredentialKind != "" || item.ActorCredentialID != "" || item.Integrity.HashVersion == 3:
+		return nil, errors.New("the credential does not match the seal version")
+	}
+	encoded := []byte(domain)
 	previous, err := hashBytes(item.Integrity.PreviousSeal, false)
 	if err != nil {
 		return nil, err
@@ -289,6 +309,13 @@ func seal(item record) ([]byte, error) {
 		encoded = field(encoded, decoded)
 	}
 	encoded = field(field(encoded, integer(item.PayloadVersion)), []byte(item.PayloadCanonical))
+	if domain == sealDomainV3 {
+		credential, err := uuidBytes(item.ActorCredentialID, false)
+		if err != nil {
+			return nil, err
+		}
+		encoded = field(field(encoded, []byte(item.ActorCredentialKind)), credential)
+	}
 	sum := sha256.Sum256(encoded)
 	return sum[:], nil
 }
@@ -346,7 +373,7 @@ func verify(records []record) report {
 				fail("#%d has unknown integrity status %q", item.Sequence, item.Integrity.Status)
 				continue
 			}
-			if item.Integrity.HashVersion != 2 {
+			if item.Integrity.HashVersion != 2 && item.Integrity.HashVersion != 3 {
 				fail("#%d has unsupported hash_version %d", item.Sequence, item.Integrity.HashVersion)
 				continue
 			}

@@ -79,6 +79,9 @@ type Key struct {
 	EndReason   string
 	State       State
 	Access      Access
+	// DevicesToRevoke is set by a revocation only: the live Devices enrolled
+	// through the key that the worker removes next.
+	DevicesToRevoke *int
 }
 
 // LifetimeDays reports the whole number of days the key was created for.
@@ -168,6 +171,12 @@ func NewManager(store Store, keyring *Keyring) (*Manager, error) {
 		return nil, ErrInvalid
 	}
 	return &Manager{store: store, keyring: keyring}, nil
+}
+
+// CanCreate reports whether this Core makes keys: it holds the digest
+// keyring. The Console hides its API key page otherwise.
+func (manager *Manager) CanCreate() bool {
+	return manager != nil && manager.keyring != nil
 }
 
 // NormalizeName trims a key name and checks it: 1 to 64 characters of

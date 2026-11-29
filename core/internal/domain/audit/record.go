@@ -14,6 +14,10 @@ import (
 // document from any of them can be checked against its seal.
 const RecordVersion = 2
 
+// RecordVersionCredential is the shape of a record made with a credential
+// (schema 332): version 2's fields with the credential, sealed with v3.
+const RecordVersionCredential = 3
+
 // Audit results.
 const (
 	ResultSucceeded = "succeeded"
@@ -68,6 +72,21 @@ type Record struct {
 	Payload            map[string]any  `json:"payload"`
 	PayloadCanonical   string          `json:"payload_canonical"`
 	Integrity          RecordIntegrity `json:"integrity"`
+	// ActorCredentialKind and ActorCredentialID name the API key the event
+	// was made with; only in record version 3.
+	ActorCredentialKind string `json:"actor_credential_kind,omitempty"`
+	ActorCredentialID   string `json:"actor_credential_id,omitempty"`
+}
+
+// versionsAgree reports a record whose shape, seal and credential match:
+// version 2 without a credential, or version 3 with one.
+func (record Record) versionsAgree() bool {
+	if record.ActorCredentialKind == "" && record.ActorCredentialID == "" {
+		return record.RecordVersion == RecordVersion && record.Integrity.HashVersion == SealHashVersion
+	}
+	return record.RecordVersion == RecordVersionCredential &&
+		record.Integrity.HashVersion == SealHashVersionCredential && record.ActorCredentialKind == CredentialAPIKey &&
+		record.ActorCredentialID != ""
 }
 
 // RecordIntegrity carries the seal chain link. Legacy events have no seal.
@@ -80,8 +99,7 @@ type RecordIntegrity struct {
 
 // SealMaterial parses a sealed record back into the fields its seal covers.
 func (record Record) SealMaterial() (SealMaterial, error) {
-	if record.RecordVersion != RecordVersion || record.Integrity.Status != IntegritySealed ||
-		record.Integrity.HashVersion != SealHashVersion {
+	if record.Integrity.Status != IntegritySealed || !record.versionsAgree() {
 		return SealMaterial{}, ErrInvalidRecord
 	}
 	occurred, err := time.Parse(RecordTimeLayout, record.EventTime)
@@ -92,6 +110,13 @@ func (record Record) SealMaterial() (SealMaterial, error) {
 		Sequence: record.Sequence, OccurredAt: occurred, Action: record.Action,
 		Permission: record.Permission, TargetKind: record.TargetKind, Result: record.Result,
 		PayloadVersion: record.PayloadVersion, PayloadCanonical: record.PayloadCanonical,
+		CredentialKind: record.ActorCredentialKind,
+	}
+	if record.ActorCredentialID != "" {
+		if material.CredentialID, err = publicid.Parse(record.ActorCredentialID); err != nil ||
+			material.CredentialID.String() != record.ActorCredentialID {
+			return SealMaterial{}, ErrInvalidRecord
+		}
 	}
 	required := []struct {
 		text   string

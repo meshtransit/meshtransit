@@ -98,8 +98,12 @@ func (f tokenFixture) openGateway(t *testing.T, capabilities ...string) *client 
 	return c
 }
 
+// sampleCheckedAt is a check a minute old: Core keeps a report's check time
+// only within its age bound, so a fixed date would rot (TD-TEST-80).
+var sampleCheckedAt = time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+
 func sampleGroupReport() *mtcpv1.GatewayGroupReport {
-	return &mtcpv1.GatewayGroupReport{CheckedAtMs: 1_793_000_000_000, Groups: []*mtcpv1.GatewayGroupStatus{
+	return &mtcpv1.GatewayGroupReport{CheckedAtMs: sampleCheckedAt.UnixMilli(), Groups: []*mtcpv1.GatewayGroupStatus{
 		{Group: "view", State: mtcpv1.GatewayGroupStatus_ENABLED, Reason: mtcpv1.GatewayGroupStatus_NONE},
 		{Group: "edit", State: mtcpv1.GatewayGroupStatus_DISABLED, Reason: mtcpv1.GatewayGroupStatus_RBAC_EXCEEDS},
 	}}
@@ -117,7 +121,7 @@ func TestGatewayGroupReportIsKept(t *testing.T) {
 		{Group: "edit", State: kubecluster.GroupStateDisabled, Reason: kubecluster.GroupReasonRBACExceeds},
 	}
 	if !kept.Supported || len(kept.Groups) != 2 || kept.Groups[0] != want[0] || kept.Groups[1] != want[1] ||
-		!kept.CheckedAt.Equal(time.UnixMilli(1_793_000_000_000)) {
+		!kept.CheckedAt.Equal(time.UnixMilli(sampleCheckedAt.UnixMilli())) {
 		t.Fatalf("kept %+v", kept)
 	}
 	// A second report within 30 s waits for the next slot; a newer one

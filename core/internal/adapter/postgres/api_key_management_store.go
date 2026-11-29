@@ -23,7 +23,7 @@ const (
 	listAPIKeysSQL = `SELECT mesh_ops.list_api_keys_v2(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::TIMESTAMPTZ,$13::UUID,$14::INTEGER)::TEXT`
 	readAPIKeySQL   = `SELECT mesh_ops.read_api_key_v2(` + sessionArguments + `,$10::UUID,$11::UUID)::TEXT`
-	revokeAPIKeySQL = `SELECT mesh_ops.revoke_api_key_v2(` + sessionArguments + `,
+	revokeAPIKeySQL = `SELECT mesh_ops.revoke_api_key_v3(` + sessionArguments + `,
  $10::UUID,$11::UUID,$12::UUID,$13::UUID)::TEXT`
 	apiKeyAuditKind = "api_key"
 	// SQL bounds a key's life with calendar intervals in the session time
@@ -250,9 +250,11 @@ func (store *APIKeyManagementStore) RevokeKey(ctx context.Context, session accou
 			owner = *request.MemberID
 		}
 		if err != nil || key.ID != request.KeyID || key.WorkspaceID != request.WorkspaceID ||
-			key.PrincipalID != owner || result.SessionVersion <= 0 {
+			key.PrincipalID != owner || result.SessionVersion <= 0 || result.DevicesToRevoke == nil ||
+			*result.DevicesToRevoke < 0 {
 			return false, corruptAPIKey(err)
 		}
+		key.DevicesToRevoke = result.DevicesToRevoke
 		revoked = key
 		return true, store.recordRevocation(ctx, tx, session, request, changeID, key, result)
 	})
@@ -352,6 +354,9 @@ type apiKeyRevokeResult struct {
 	SessionVersion int64             `json:"session_version"`
 	RevokedBy      string            `json:"revoked_by"`
 	Authority      *catalogAuthority `json:"authority"`
+	// DevicesToRevoke counts the live Devices the worker removes next
+	// (schema 331).
+	DevicesToRevoke *int `json:"devices_to_revoke"`
 }
 
 func (document apiKeyDocument) key() (apikey.Key, error) {

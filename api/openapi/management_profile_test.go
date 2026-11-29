@@ -84,8 +84,9 @@ func TestManagementDocumentConsoleUsesOneResourceContract(t *testing.T) {
 	// V1-80 A5b: 4 API key paths (5 bearer operations, also moved onto the
 	// cookie) and 2 cookie-only ones, creating a key and starting a step-up.
 	// A5c: 6 Console reads moved into the base document (6 more paths, the
-	// same operations on the cookie).
-	if len(basePaths) != 80 || operations != 134 {
+	// same operations on the cookie). V1-80 T3: the audit export moved into
+	// the base document, open to keys (one more base path, same operations).
+	if len(basePaths) != 81 || operations != 134 {
 		t.Fatal("private profile introduced another product resource API", len(basePaths), operations)
 	}
 	for path, raw := range paths {
@@ -292,11 +293,12 @@ func TestManagementDocumentConsoleCapabilitiesAreAuthenticatedNavigationEvidence
 		t.Fatal("Deployment capability projection accepts unknown fields")
 	}
 	properties := profileMap(t, projection, "properties")
-	if len(properties) != 9 || profileMap(t, properties, "max_active_workspaces")["maximum"] != float64(1000000) ||
+	// Ten fields: api_keys (V1-80 T5) tells whether this Core makes keys.
+	if len(properties) != 10 || profileMap(t, properties, "max_active_workspaces")["maximum"] != float64(1000000) ||
 		!reflect.DeepEqual(profileMap(t, properties, "workspace_mode")["enum"], []any{"single", "multi"}) ||
 		!reflect.DeepEqual(profileMap(t, properties, "entitlement_state")["enum"],
 			[]any{"none", "active", "grace", "expired"}) ||
-		len(profileArray(t, projection, "required")) != 9 {
+		len(profileArray(t, projection, "required")) != 10 {
 		t.Fatal("Deployment capability projection lost its bounded entitlement-derived shape")
 	}
 }

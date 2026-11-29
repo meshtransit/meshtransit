@@ -73,6 +73,7 @@ var gateRoles = map[string][]string{
 	"NetworkSummaryWorker":     {"worker"},
 	"NetworkDeletionWorker":    {"worker"},
 	"SignedOutDeviceWorker":    {"worker"},
+	"APIKeyWorker":             {"worker"},
 	"AccessLedgerWorker":       {"worker"},
 	"KubernetesCAWorker":       {"worker"},
 	"EnforcementLedgerWorker":  {"worker"},

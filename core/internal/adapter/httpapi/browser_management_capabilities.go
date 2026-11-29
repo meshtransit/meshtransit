@@ -67,7 +67,9 @@ func (browser *BrowserManagement) readDeploymentCapabilities(
 		)
 		return nil
 	}
-	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, deploymentCapabilityView(capabilities))
+	view := deploymentCapabilityView(capabilities)
+	view.APIKeys = browser.management.apiKeyManager != nil && browser.management.apiKeyManager.CanCreate()
+	writeManagementJSON(ctx, browser.management.logger, response, http.StatusOK, view)
 	return nil
 }
 
@@ -112,4 +114,7 @@ type deploymentCapabilityResponse struct {
 	CloudBilling        bool   `json:"cloud_billing"`
 	PlatformOperations  bool   `json:"platform_operations"`
 	CapabilityRevision  int64  `json:"capability_revision"`
+	// APIKeys: this Core makes personal API keys (it holds their digest
+	// keyring). Not an entitlement: every plan has keys in Release 1.
+	APIKeys bool `json:"api_keys"`
 }

@@ -45,6 +45,8 @@ var CSVColumns = []string{
 	"actor_kind", "actor_principal_id", "actor_name", "action", "permission", "result",
 	"target_kind", "target_id", "correlation_id", "before_semantic_hash", "after_semantic_hash",
 	"payload_version", "payload_canonical", "integrity_status", "hash_version", "previous_seal", "seal",
+	// Seal v3 (schema 332): the API key an event was made with; empty for v2.
+	"actor_credential_kind", "actor_credential_id",
 }
 
 func timeText(value time.Time) string {
@@ -107,6 +109,7 @@ func WriteCSV(output io.Writer, export history.Export) error {
 			record.TargetKind, record.TargetID, record.CorrelationID, record.BeforeSemanticHash,
 			record.AfterSemanticHash, strconv.FormatInt(record.PayloadVersion, 10), record.PayloadCanonical,
 			record.Integrity.Status, hashVersion, record.Integrity.PreviousSeal, record.Integrity.Seal,
+			record.ActorCredentialKind, record.ActorCredentialID,
 		}
 		if err := writer.Write(row); err != nil {
 			return err

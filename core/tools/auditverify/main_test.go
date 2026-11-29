@@ -62,6 +62,13 @@ func chain(t *testing.T, count int) []audit.Record {
 			Integrity: audit.RecordIntegrity{Status: audit.IntegritySealed, HashVersion: audit.SealHashVersion,
 				PreviousSeal: previous},
 		}
+		// Every third event is made with an API key: seal v3 (schema 332).
+		if index%3 == 2 {
+			record.RecordVersion, record.Integrity.HashVersion = audit.RecordVersionCredential,
+				audit.SealHashVersionCredential
+			record.ActorCredentialKind = audit.CredentialAPIKey
+			record.ActorCredentialID = "01928f6e-7a10-7000-8000-0000000003" + twoDigits(index)
+		}
 		material, err := record.SealMaterial()
 		if err != nil {
 			t.Fatal(err)
@@ -169,5 +176,27 @@ func TestRejectsUsageAndUnreadableFiles(t *testing.T) {
 	}
 	if code, output := verifyFile(t, path); code != 2 || !strings.Contains(output, "unsupported export_version") {
 		t.Fatalf("version 2 export exit = %d\n%s", code, output)
+	}
+}
+
+// A v3 record's credential is sealed: changing or dropping it fails.
+func TestDetectsCredentialTampering(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*audit.Record){
+		"another key":      func(r *audit.Record) { r.ActorCredentialID = "01928f6e-7a10-7000-8000-000000000399" },
+		"credential gone":  func(r *audit.Record) { r.ActorCredentialKind, r.ActorCredentialID = "", "" },
+		"passed off as v2": func(r *audit.Record) { r.Integrity.HashVersion = audit.SealHashVersion },
+		"credential on v2": func(r *audit.Record) { (*r).Integrity.HashVersion = 2 },
+	} {
+		records := chain(t, 5)
+		mutate(&records[2])
+		if name == "credential on v2" {
+			records[1].ActorCredentialKind, records[1].ActorCredentialID = "api_key", records[2].ActorCredentialID
+		}
+		for _, format := range []string{"json", "csv"} {
+			if code, output := verifyFile(t, writeExport(t, records, format)); code == 0 {
+				t.Errorf("%s (%s) verified:\n%s", name, format, output)
+			}
+		}
 	}
 }

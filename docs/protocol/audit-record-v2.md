@@ -104,6 +104,26 @@ seal = SHA-256( "meshtransit/audit-event/v2" || 0x00
 - `actor_kind` is not encoded on its own: it follows from whether
   `actor_principal_id` is present.
 
+### 4.0 Seal v3: events made with an API key
+
+From schema 332, an event made with an API key is sealed with v3 and listed
+and exported as record version 3, with two more fields:
+`actor_credential_kind` (`api_key`) and `actor_credential_id` (the key's
+public ID). Its `integrity.hash_version` is `3`:
+
+```
+seal = SHA-256( "meshtransit/audit-event/v3" || 0x00
+              || the v2 fields above, in the same order
+              || F(actor_credential_kind) || F(actor_credential_id) )
+```
+
+Every other event keeps seal v2 and record version 2 byte for byte, and the
+two kinds interleave in one stream's chain. A record version 2 never carries
+the credential fields; a record version 3 always does, so dropping them, or
+labelling a v3 record as v2, breaks its seal. Events made with a key before
+schema 332 stay v2: their credential (shown by the list API beside the
+records) is not sealed.
+
 ### 4.1 Verifying a stream
 
 Sort each stream's records by `sequence`, not by `event_time`: events of
@@ -226,8 +246,11 @@ event_time, event_id, stream_id, sequence, workspace_id, network_id, change_id,
 actor_kind, actor_principal_id, actor_name, action, permission, result,
 target_kind, target_id, correlation_id, before_semantic_hash,
 after_semantic_hash, payload_version, payload_canonical, integrity_status,
-hash_version, previous_seal, seal
+hash_version, previous_seal, seal, actor_credential_kind, actor_credential_id
 ```
+
+The last two columns (since schema 332) are empty except for a record version
+3; an export from before them has 24 columns, and `auditverify` reads both.
 
 Cells are quoted as in RFC 4180 where needed, and rows end with a line feed.
 An absent optional field, and `hash_version`, `previous_seal` and `seal` of a

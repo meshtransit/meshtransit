@@ -120,7 +120,7 @@ func TestAPIKeyAllowlistOfTheCompiledContract(t *testing.T) {
 		got = append(got, op.OperationID)
 	}
 	want := []string{
-		"revokeAPIKey", "listWorkspaceAuditEvents", "listWorkspaceMembers", "listConsoleNetworkSummaries",
+		"revokeAPIKey", "listWorkspaceAuditEvents", "exportWorkspaceAuditEvents", "listWorkspaceMembers", "listConsoleNetworkSummaries",
 		"getConsoleNetwork", "listAccessGraph", "explainActivePolicy", "listConsoleDevices", "getConsoleDevice",
 		"listEnrollmentKeys", "createEnrollmentKey", "revokeEnrollmentKey", "getActivePolicy",
 	}

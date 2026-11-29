@@ -32,6 +32,8 @@ type APIKeyManager interface {
 	List(context.Context, accountsession.Session, apikey.ListRequest) (apikey.Page, error)
 	Read(context.Context, accountsession.Session, workspace.ID, apikey.ID) (apikey.Key, error)
 	Revoke(context.Context, accountsession.Session, apikey.RevokeRequest) (apikey.Key, error)
+	// CanCreate reports whether this Core makes keys (holds the keyring).
+	CanCreate() bool
 }
 
 type apiKeyPath struct {
@@ -298,6 +300,8 @@ type apiKeyBody struct {
 	EndedAt       *string `json:"ended_at"`
 	EndReason     *string `json:"end_reason"`
 	Access        string  `json:"access"`
+	// DevicesToRevoke answers a revocation only.
+	DevicesToRevoke *int `json:"devices_to_revoke,omitempty"`
 }
 
 type apiKeyPageBody struct {
@@ -323,6 +327,7 @@ func newAPIKeyBody(key apikey.Key) apiKeyBody {
 		PrincipalID: key.PrincipalID.String(), Name: key.Name, State: string(key.State),
 		CreatedAt: key.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: key.ExpiresAt.UTC().Format(time.RFC3339),
 		LastUsedAt: formatted(key.LastUsedAt), EndedAt: formatted(key.EndedAt), Access: string(key.Access),
+		DevicesToRevoke: key.DevicesToRevoke,
 	}
 	if key.EndReason != "" {
 		reason := key.EndReason

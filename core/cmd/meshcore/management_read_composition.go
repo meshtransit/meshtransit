@@ -22,6 +22,8 @@ type managementReads struct {
 	networks   readOnlyNetworks
 	members    readOnlyMembers
 	auditTrail *history.Service
+	// auditExports serves the audit export to bearers and keys (schema 332).
+	auditExports *history.Exporter
 }
 
 func composeManagementReads(runtimePool *postgresadapter.Pool) (managementReads, error) {
@@ -65,8 +67,12 @@ func composeManagementReads(runtimePool *postgresadapter.Pool) (managementReads,
 	if err != nil {
 		return managementReads{}, err
 	}
+	auditExports, err := history.NewExporter(auditStore, clock)
+	if err != nil {
+		return managementReads{}, err
+	}
 	return managementReads{devices: devices, summaries: summaries, networks: readOnlyNetworks{networks},
-		members: readOnlyMembers{members}, auditTrail: auditTrail}, nil
+		members: readOnlyMembers{members}, auditTrail: auditTrail, auditExports: auditExports}, nil
 }
 
 // readOnlyNetworks reads a Network; deleting one stays a Console change.

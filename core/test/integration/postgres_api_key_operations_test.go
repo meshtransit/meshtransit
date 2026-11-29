@@ -38,8 +38,9 @@ WHERE permission.risk_class <> 'read'`).Scan(&keys); err != nil {
 		t.Fatalf("read key allowlist: %v", err)
 	}
 	// Beside the reads, only Enrollment keys (schema 327, with their own
-	// fences); audit export waits until the export names the key.
-	if want := []string{"enrollment_credential.issue", "enrollment_credential.revoke"}; !slices.Equal(keys, want) {
+	// fences) and audit export, once seal v3 names the key (schema 332).
+	slices.Sort(keys)
+	if want := []string{"audit.export", "enrollment_credential.issue", "enrollment_credential.revoke"}; !slices.Equal(keys, want) {
 		t.Fatalf("non-read permissions open to keys = %v, want %v", keys, want)
 	}
 	var reads int

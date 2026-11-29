@@ -68,6 +68,9 @@ var keyIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 type Capability string
 
 const (
+	// CapabilityAPIKeys marks a plan with personal API keys (schema 333).
+	// Accepted, not enforced: every plan makes keys in Release 1.
+	CapabilityAPIKeys Capability = "api_keys"
 	// CapabilityCloudBilling enables the billing integration.
 	CapabilityCloudBilling Capability = "cloud_billing"
 	// CapabilityPlatformOperations enables the platform operations surface.
@@ -75,7 +78,8 @@ const (
 )
 
 func (capability Capability) isKnown() bool {
-	return capability == CapabilityCloudBilling || capability == CapabilityPlatformOperations
+	return capability == CapabilityAPIKeys || capability == CapabilityCloudBilling ||
+		capability == CapabilityPlatformOperations
 }
 
 // State is the entitlement's position in its validity window.
@@ -355,11 +359,14 @@ func parseCapabilities(values []string) ([]Capability, error) {
 		return nil, ErrInvalid
 	}
 	capabilities := make([]Capability, 0, len(values))
+	previous := ""
 	for index, value := range values {
 		capability := Capability(value)
-		if !capability.isKnown() || (index > 0 && values[index-1] >= value) {
+		// Sorted and each once: every value above the one before it.
+		if !capability.isKnown() || (index > 0 && previous >= value) {
 			return nil, ErrInvalid
 		}
+		previous = value
 		capabilities = append(capabilities, capability)
 	}
 	return capabilities, nil

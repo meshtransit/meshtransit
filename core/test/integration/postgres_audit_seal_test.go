@@ -22,12 +22,13 @@ const sealedAuditRecordsSQL = `SELECT identity.public_id::TEXT, event.occurred_a
     COALESCE(pg_catalog.encode(event.before_semantic_hash, 'hex'), ''),
     COALESCE(pg_catalog.encode(event.after_semantic_hash, 'hex'), ''), event.payload_version,
     event.payload_canonical, event.payload::TEXT, pg_catalog.encode(event.previous_seal_hash, 'hex'),
-    pg_catalog.encode(event.seal_hash, 'hex'), stream.scope_kind
+    pg_catalog.encode(event.seal_hash, 'hex'), stream.scope_kind, event.hash_version,
+    COALESCE(event.actor_credential_kind, ''), COALESCE(event.actor_credential_public_id::TEXT, '')
 FROM mesh_audit.audit_event AS event
 JOIN mesh_audit.audit_event_identity AS identity
   ON identity.id = event.event_identity_id AND identity.occurred_at = event.occurred_at
 JOIN mesh_audit.audit_stream AS stream ON stream.id = identity.stream_id
-WHERE event.hash_version = 2
+WHERE event.hash_version IN (2, 3)
 ORDER BY stream.id, identity.stream_sequence`
 
 // workspaceEvidenceActions are the evidence written about a Workspace itself.
@@ -51,17 +52,24 @@ func assertAuditSealV2(ctx context.Context, t *testing.T, admin *pgx.Conn) {
 	for rows.Next() {
 		var record audit.Record
 		var occurred time.Time
-		var stored, scope string
+		var stored, scope, credentialKind, credentialID string
+		var hashVersion int
 		if err := rows.Scan(&record.EventID, &occurred, &record.StreamID, &record.Sequence, &record.WorkspaceID,
 			&record.NetworkID, &record.ChangeID, &record.ActorPrincipalID, &record.Action, &record.Permission,
 			&record.Result, &record.TargetKind, &record.TargetID, &record.CorrelationID, &record.BeforeSemanticHash,
 			&record.AfterSemanticHash, &record.PayloadVersion, &record.PayloadCanonical, &stored,
-			&record.Integrity.PreviousSeal, &record.Integrity.Seal, &scope); err != nil {
+			&record.Integrity.PreviousSeal, &record.Integrity.Seal, &scope, &hashVersion, &credentialKind,
+			&credentialID); err != nil {
 			rows.Close()
 			t.Fatal(err)
 		}
 		record.RecordVersion, record.EventTime = audit.RecordVersion, occurred.UTC().Format(audit.RecordTimeLayout)
 		record.Integrity.Status, record.Integrity.HashVersion = audit.IntegritySealed, audit.SealHashVersion
+		// Seal v3 (schema 332): an event made with an API key seals the key.
+		if hashVersion == audit.SealHashVersionCredential {
+			record.RecordVersion, record.Integrity.HashVersion = audit.RecordVersionCredential, hashVersion
+			record.ActorCredentialKind, record.ActorCredentialID = credentialKind, credentialID
+		}
 		record.ActorKind = audit.ActorPrincipal
 		if record.ActorPrincipalID == "" {
 			record.ActorKind = audit.ActorSystem
