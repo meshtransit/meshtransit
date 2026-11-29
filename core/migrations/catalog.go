@@ -755,6 +755,8 @@ func Catalog() []Migration {
 			apiKeyReplayReadScopeSQL),
 		newMigration(327, "API keys issue Enrollment keys that end with them",
 			apiKeyEnrollmentKeysSQL),
+		newMigration(328, "API keys are made only with a step-up grant",
+			apiKeyCreationNeedsStepUpSQL),
 	}
 }
 
@@ -1515,3 +1517,6 @@ var apiKeyReplayReadScopeSQL string
 
 //go:embed 000327_api_key_enrollment_keys.up.sql
 var apiKeyEnrollmentKeysSQL string
+
+//go:embed 000328_api_key_creation_needs_step_up.up.sql
+var apiKeyCreationNeedsStepUpSQL string

@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 327 {
-		t.Fatalf("len(Catalog()) = %d, want 327", len(catalog))
+	if len(catalog) != 328 {
+		t.Fatalf("len(Catalog()) = %d, want 328", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 327 {
-		t.Fatalf("LatestVersion() = %d, want 327", LatestVersion())
+	if LatestVersion() != 328 {
+		t.Fatalf("LatestVersion() = %d, want 328", LatestVersion())
 	}
 }
 
@@ -9654,5 +9654,25 @@ func TestMigration327APIKeyEnrollmentKeys(t *testing.T) {
 	}
 	if strings.Count(sql327, "mesh.account_session AS session") != 2 {
 		t.Error("only the two SQL helpers may read Account Sessions")
+	}
+}
+
+// Schema 328 takes create_api_key_v1 away from the API role: it checked only
+// a recent sign-in, never a step-up grant, so with it a session could make a
+// key without signing in again. The function stays for the tests that seed
+// keys as the migrator; Core calls only create_api_key_v2.
+func TestMigration328CreateAPIKeyNeedsTheStepUpGrant(t *testing.T) {
+	t.Parallel()
+	sql328 := migrationVersion(t, 328).SQL
+	want := "REVOKE EXECUTE ON FUNCTION mesh_ops.create_api_key_v1(\n" +
+		"    UUID, UUID, UUID, UUID, BIGINT, BIGINT, BIGINT, BIGINT, BIGINT,\n" +
+		"    UUID, UUID, UUID, TEXT, TIMESTAMPTZ, TEXT, TEXT, BYTEA, UUID\n" +
+		") FROM mesh_api_rights;"
+	if !strings.Contains(sql328, want) {
+		t.Errorf("schema 328 lacks %q", want)
+	}
+	if strings.Contains(sql328, "GRANT EXECUTE") || strings.Contains(sql328, "DROP FUNCTION") ||
+		strings.Contains(sql328, "create_api_key_v2") {
+		t.Error("schema 328 must only take create_api_key_v1 away from mesh_api_rights")
 	}
 }
