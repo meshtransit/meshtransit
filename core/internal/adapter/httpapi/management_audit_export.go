@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"meshtransit.net/core/internal/domain/network"
 	"meshtransit.net/core/internal/domain/publicid"
 	"meshtransit.net/core/internal/domain/workspace"
+	"meshtransit.net/core/internal/platform/ratelimit"
 )
 
 const (
@@ -119,38 +121,100 @@ func (handler *ManagementHandler) exportAuditEvents(ctx context.Context, respons
 		writeManagementError(ctx, handler.logger, response, correlationID, failure)
 		return failure.Code
 	}
-	export, err := handler.auditExports.Export(ctx, session, parsed.query)
-	if err != nil {
-		failure := classifyAuditExportError(err)
-		writeManagementError(ctx, handler.logger, response, correlationID, failure)
-		return failure.Code
+	budget, limitErr := handler.limitAuditExport(ctx, response, path, session)
+	if limitErr != nil {
+		writeManagementError(ctx, handler.logger, response, correlationID, *limitErr)
+		return limitErr.Code
 	}
-	var body bytes.Buffer
-	contentType, extension := "application/json", "json"
-	if parsed.format == "csv" {
-		contentType, extension = "text/csv; charset=utf-8", "csv"
-		err = exportformat.WriteCSV(&body, export)
-	} else {
-		err = exportformat.WriteJSON(&body, export)
+	built, failure, busy := handler.buildAuditExport(ctx, session, parsed)
+	if busy {
+		// A refusal for lack of room serves nothing: the budget goes back.
+		handler.refundAuthenticated(ctx, budget)
+		response.Header().Set("Retry-After", strconv.Itoa(auditExportBusyRetrySeconds))
+		failure = &managementError{Status: http.StatusTooManyRequests, Code: "audit_export_busy",
+			Message: "Other exports are running; try again shortly", Retryable: true}
 	}
-	if err != nil {
-		failure := managementError{Status: http.StatusInternalServerError, Code: "internal_failure",
-			Message: "the request could not be completed"}
-		writeManagementError(ctx, handler.logger, response, correlationID, failure)
+	if failure != nil {
+		writeManagementError(ctx, handler.logger, response, correlationID, *failure)
 		return failure.Code
 	}
 	name := "meshtransit-audit-" + path.workspaceID.String() + "-" +
-		export.GeneratedAt.UTC().Format("20060102T150405Z") + "." + extension
+		built.export.GeneratedAt.UTC().Format("20060102T150405Z") + "." + built.extension
 	header := response.Header()
-	header.Set("Content-Type", contentType)
+	header.Set("Content-Type", built.contentType)
 	header.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Correlation-Id", correlationID.String())
 	response.WriteHeader(http.StatusOK)
-	if _, err := response.Write(body.Bytes()); err != nil && handler.logger != nil {
+	if _, err := response.Write(built.body.Bytes()); err != nil && handler.logger != nil {
 		handler.logger.DebugContext(ctx, "audit export write failed", "error", err)
 	}
 	return "success"
+}
+
+// An export reads and holds up to 10 000 records (about 14 MiB): its own
+// budget per caller and Workspace on every Core, and a bound on exports
+// built at once on this Core (TD-SEC-113).
+const (
+	auditExportBurst            = 4
+	auditExportRefill           = 30 * time.Second
+	maxConcurrentAuditExports   = 2
+	auditExportBusyRetrySeconds = 5
+)
+
+func (handler *ManagementHandler) limitAuditExport(ctx context.Context, response http.ResponseWriter,
+	path auditEventExportPath, session accountsession.Session) (continuationBudget, *managementError) {
+	policy, err := ratelimit.NewPolicy(auditExportBurst, auditExportRefill)
+	if err != nil {
+		return continuationBudget{}, &managementError{Status: http.StatusInternalServerError,
+			Code: "internal_failure", Message: "the request could not be completed"}
+	}
+	// A person's keys share one budget, apart from the person's own: a script
+	// never uses up the exports of the person who reads Activity, and more
+	// keys buy no more exports.
+	caller := "person:" + session.PrincipalID().String()
+	if session.IsAPIKey() {
+		caller = "keys:" + session.PrincipalID().String()
+	}
+	budget := continuationBudget{response: response, kind: ratelimit.SubjectAuditExport,
+		raw: path.workspaceID.String() + ":" + caller, policy: policy}
+	return budget, handler.enforceRateLimit(ctx, response, budget.kind, budget.raw, budget.policy)
+}
+
+type builtAuditExport struct {
+	export                 history.Export
+	contentType, extension string
+	body                   bytes.Buffer
+}
+
+// buildAuditExport reads and encodes one export while it holds one of this
+// Core's export slots; the slot is free again before the answer is written,
+// so a slow reader never holds it. busy reports no free slot.
+func (handler *ManagementHandler) buildAuditExport(ctx context.Context, session accountsession.Session,
+	parsed auditExportRequest) (built *builtAuditExport, failure *managementError, busy bool) {
+	select {
+	case handler.auditExportSlots <- struct{}{}:
+		defer func() { <-handler.auditExportSlots }()
+	default:
+		return nil, nil, true
+	}
+	export, err := handler.auditExports.Export(ctx, session, parsed.query)
+	if err != nil {
+		classified := classifyAuditExportError(err)
+		return nil, &classified, false
+	}
+	built = &builtAuditExport{export: export, contentType: "application/json", extension: "json"}
+	if parsed.format == "csv" {
+		built.contentType, built.extension = "text/csv; charset=utf-8", "csv"
+		err = exportformat.WriteCSV(&built.body, export)
+	} else {
+		err = exportformat.WriteJSON(&built.body, export)
+	}
+	if err != nil {
+		return nil, &managementError{Status: http.StatusInternalServerError, Code: "internal_failure",
+			Message: "the request could not be completed"}, false
+	}
+	return built, nil, false
 }
 
 func classifyAuditExportError(err error) managementError {

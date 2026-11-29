@@ -60,6 +60,9 @@ const (
 	// keys.
 	// #nosec G101 -- rate-limit namespace label, not a credential.
 	SubjectAPIKeyCreation SubjectKind = "api_key_creation"
+	// SubjectAuditExport identifies one caller's budget for audit exports in
+	// one Workspace: each export reads up to 10 000 records (TD-SEC-113).
+	SubjectAuditExport SubjectKind = "audit_export"
 )
 
 // DigestKeyID is the public version identifier for one HMAC key.
@@ -225,7 +228,8 @@ func (decision Decision) IsValid() bool {
 func validSubjectKind(kind SubjectKind) bool {
 	return kind == SubjectSource || kind == SubjectAccountSession || kind == SubjectAuthTransaction ||
 		kind == SubjectNetworkChange || kind == SubjectAPIKey ||
-		kind == SubjectAPIKeyPrincipal || kind == SubjectAPIKeyWorkspace || kind == SubjectAPIKeyCreation
+		kind == SubjectAPIKeyPrincipal || kind == SubjectAPIKeyWorkspace || kind == SubjectAPIKeyCreation ||
+		kind == SubjectAuditExport
 }
 
 func validKeyID(value string) bool {

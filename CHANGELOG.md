@@ -5,6 +5,11 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (TD-SEC-113): audit exports have their own budget, per Workspace and
+  caller (4 in a row, then one every 30 s; a person's API keys share one
+  budget, apart from the person's own), and each Core builds at most two at
+  once (`429 audit_export_busy` with `Retry-After`, the budget given back).
+  The slot frees before the answer is written.
 - core (schema 334): the public bearer API takes the 12-digit Workspace and
   Network IDs shown in the Console in its paths
   (`/api/v1/workspaces/073438549244/…`); the internal IDs still work. An

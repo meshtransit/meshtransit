@@ -77,6 +77,12 @@ func (stub *apiKeyManagerStub) Read(context.Context, accountsession.Session, wor
 	return apiKeyStubKey(apikey.StateActive), nil
 }
 
+// noKeyringStub is a key manager on a Core without the digest keyring.
+type noKeyringStub struct{ apiKeyManagerStub }
+
+// CanCreate: a Core without the keyring makes no keys.
+func (*noKeyringStub) CanCreate() bool { return false }
+
 // CanCreate: the stub always holds a keyring.
 func (stub *apiKeyManagerStub) CanCreate() bool { return true }
 

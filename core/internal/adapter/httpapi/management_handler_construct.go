@@ -73,6 +73,7 @@ type ManagementHandler struct {
 	bearerDocumentOnly        bool
 	bearerRoutes              *bearerRouteTable
 	displayCodes              *displayCodeTranslator
+	auditExportSlots          chan struct{}
 	invitations               InvitationManager
 	policyApprovals           PolicyApprovalWorkflow
 	policyApprovalCatalog     PolicyApprovalCatalog
@@ -206,6 +207,7 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 		bearerDocumentOnly:        options.BearerDocumentOnly,
 		bearerRoutes:              bearerRoutes,
 		displayCodes:              displayCodes,
+		auditExportSlots:          make(chan struct{}, maxConcurrentAuditExports),
 		invitations:               options.Invitations,
 		policyApprovals:           options.PolicyApprovals,
 		policyApprovalCatalog:     options.PolicyApprovalCatalog,
