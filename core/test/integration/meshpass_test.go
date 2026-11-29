@@ -59,6 +59,7 @@ END $$`); err != nil {
 	assertMeshpassReset(ctx, t, owner, open)
 	assertMeshpassOutbox(ctx, t, owner, open)
 	assertMeshpassHardening(ctx, t, owner)
+	assertMeshpassStoreRoundTrip(ctx, t, owner)
 	t.Logf("meshpass: version %d, %d runtime functions granted and exercised", version, len(meshpass.RuntimeFunctions))
 }
 
@@ -498,5 +499,133 @@ WHERE c.relnamespace = 'meshpass'::regnamespace AND c.relkind IN ('r', 'S') AND 
 	}
 	if _, err := meshpass.Migrate(ctx, owner); err == nil {
 		t.Fatal("the runner accepted a migration that changed after it ran")
+	}
+}
+
+// assertMeshpassStoreRoundTrip drives the Go store end to end, as the
+// runtime role: register, mail, sign in with a code, rehash, reset,
+// credential event, purge, delete.
+func assertMeshpassStoreRoundTrip(ctx context.Context, t *testing.T, owner *pgx.Conn) {
+	t.Helper()
+	tx, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE meshpass_it_runtime"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := meshpass.NewStore(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	caps := func(label string) meshpass.MailCaps {
+		return meshpass.MailCaps{HourKey: mpDigest("sh:" + label), DayKey: mpDigest("sd:" + label),
+			HourStart: now.Truncate(time.Hour), DayStart: now.Truncate(24 * time.Hour), HourCap: 3, DayCap: 10}
+	}
+	if err := store.RequestRegistration(ctx, meshpass.RegistrationRequest{Email: "Store@x.test",
+		Normalized: "store@x.test", TokenDigest: mpDigest("st1"), InvitationDigest: mpDigest("invite"),
+		ExpiresAt: now.Add(24 * time.Hour), Now: now, RecipientDigest: mpDigest("r:store"), PayloadEnc: []byte{1},
+		Caps: caps("store")}); err != nil {
+		t.Fatal(err)
+	}
+	// Without an invitation (empty means none, stored as NULL).
+	if err := store.RequestRegistration(ctx, meshpass.RegistrationRequest{Email: "plain@x.test",
+		Normalized: "plain@x.test", TokenDigest: mpDigest("st-plain"), InvitationDigest: []byte{},
+		ExpiresAt: now.Add(24 * time.Hour), Now: now, RecipientDigest: mpDigest("r:plain"), PayloadEnc: []byte{1},
+		Caps: caps("plain")}); err != nil {
+		t.Fatalf("registration without an invitation: %v", err)
+	}
+	mails, err := store.ClaimMail(ctx, now, 5*time.Minute, 50)
+	if err != nil || len(mails) == 0 {
+		t.Fatalf("claim mail: %d, %v", len(mails), err)
+	}
+	if err := store.MarkMailFailed(ctx, mails[0], now.Add(time.Minute), false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkMailSent(ctx, mails[len(mails)-1].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G101 -- a synthetic Argon2id string, not a credential.
+	registered, err := store.CompleteRegistration(ctx, mpDigest("st1"), now, meshpass.NewAccount{
+		ID: "01890f00-0000-7000-8000-00000000e101", DisplayName: "Store",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"})
+	if err != nil || registered.Email != "Store@x.test" || string(registered.InvitationDigest) != string(mpDigest("invite")) {
+		t.Fatalf("registered = %+v, %v", registered, err)
+	}
+	if _, err := tx.Exec(ctx, "SAVEPOINT spent_link"); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G101 -- a synthetic Argon2id string, not a credential.
+	if _, err := store.CompleteRegistration(ctx, mpDigest("st1"), now, meshpass.NewAccount{
+		ID: "01890f00-0000-7000-8000-00000000e102", DisplayName: "Again",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"}); !errors.Is(err,
+		meshpass.ErrLinkInvalid) {
+		t.Fatalf("spent link: %v", err)
+	}
+	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT spent_link"); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G101 -- a synthetic Argon2id string, not a credential.
+	if _, err := store.CompleteRegistration(ctx, mpDigest("st-plain"), now, meshpass.NewAccount{
+		ID: "01890f00-0000-7000-8000-00000000e103", DisplayName: "Plain",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA", PepperID: "pepper-1"}); err != nil {
+		t.Fatalf("complete without an invitation: %v", err)
+	}
+	if err := store.RequestRegistration(ctx, meshpass.RegistrationRequest{Email: "taken@x.test",
+		Normalized: "store@x.test", TokenDigest: mpDigest("st-taken"), ExpiresAt: now.Add(time.Hour), Now: now,
+		RecipientDigest: mpDigest("r:taken"), PayloadEnc: []byte{1}, Caps: caps("taken")}); err != nil {
+		t.Fatal(err)
+	}
+	record, found, err := store.ReadLogin(ctx, "store@x.test")
+	if err != nil || !found || record.ID != registered.ID || record.State != "active" {
+		t.Fatalf("login record %+v, %v, %v", record, found, err)
+	}
+	if _, found, err := store.ReadLogin(ctx, "nobody@x.test"); err != nil || found {
+		t.Fatalf("unknown email found: %v", err)
+	}
+	code := meshpass.LoginCode{Digest: mpDigest("st-code"), AuthRequest: "req-s", ConnectorID: "password",
+		BindingDigest: mpDigest("st-browser")}
+	if err := store.IssueLoginCode(ctx, code, registered.ID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	identity, ok, err := store.ConsumeLoginCode(ctx, code, now)
+	if err != nil || !ok || identity.ID != registered.ID || identity.DisplayName != "Store" {
+		t.Fatalf("consume: %+v, %v, %v", identity, ok, err)
+	}
+	if count, err := store.ThrottleHit(ctx, mpDigest("st-fail"), now.Truncate(time.Hour)); err != nil || count != 1 {
+		t.Fatalf("throttle: %d, %v", count, err)
+	}
+	if changed, err := store.UpdatePasswordHash(ctx, registered.ID, record.PasswordHash,
+		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$cmVoYXNo", "pepper-2", now); err != nil || !changed {
+		t.Fatalf("rehash: %v, %v", changed, err)
+	}
+	if changed, err := store.UpdatePasswordHash(ctx, registered.ID, record.PasswordHash,
+		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$c3RhbGU", "pepper-2", now); err != nil || changed {
+		t.Fatalf("a stale rehash replaced the hash: %v, %v", changed, err)
+	}
+	if err := store.RequestReset(ctx, meshpass.ResetRequest{Normalized: "store@x.test", TokenDigest: mpDigest("st-r"),
+		ExpiresAt: now.Add(30 * time.Minute), Now: now, RecipientDigest: mpDigest("r:store"), PayloadEnc: []byte{2},
+		Caps: caps("store-r")}); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := store.CompleteReset(ctx, mpDigest("st-r"), now.Add(time.Minute),
+		"$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$bmV3", "pepper-1", mpDigest("r:store"), now.Add(24*time.Hour)); err != nil ||
+		id != registered.ID {
+		t.Fatalf("reset: %s, %v", id, err)
+	}
+	events, err := store.ClaimCredentialEvents(ctx, now.Add(time.Hour), time.Minute, 10)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("events: %d, %v", len(events), err)
+	}
+	if err := store.MarkCredentialEventDelivered(ctx, events[0].ID, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Purge(ctx, now.Add(60*24*time.Hour), 100); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if removed, err := store.DeleteAccount(ctx, registered.ID, mpDigest("r:store")); err != nil || !removed {
+		t.Fatalf("delete: %v, %v", removed, err)
 	}
 }
