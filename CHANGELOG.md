@@ -5,6 +5,11 @@ merge (2026-10-09) are kept below.
 
 ## Unreleased
 
+- core (schema 334): the public bearer API takes the 12-digit Workspace and
+  Network IDs shown in the Console in its paths
+  (`/api/v1/workspaces/073438549244/…`); the internal IDs still work. An
+  unknown ID answers like a tenant the caller may not see. Answers still
+  carry internal IDs for now.
 - core (schema 332, TD-SEC-106): an audit event made with an API key is sealed
   with seal v3, which also covers the key (`actor_credential_kind`,
   `actor_credential_id`); the list and export give it as record version 3.

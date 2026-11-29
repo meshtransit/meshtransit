@@ -19,8 +19,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 	t.Parallel()
 
 	catalog := Catalog()
-	if len(catalog) != 333 {
-		t.Fatalf("len(Catalog()) = %d, want 333", len(catalog))
+	if len(catalog) != 334 {
+		t.Fatalf("len(Catalog()) = %d, want 334", len(catalog))
 	}
 	cleanup := catalog[88]
 	if cleanup.Description != expiredUnprovisionedShareCleanupDescription {
@@ -1619,8 +1619,8 @@ func TestCatalogContainsOrderedFoundations(t *testing.T) {
 			t.Errorf("Network management RBAC migration SQL contains unsafe capability %q", forbidden)
 		}
 	}
-	if LatestVersion() != 333 {
-		t.Fatalf("LatestVersion() = %d, want 333", LatestVersion())
+	if LatestVersion() != 334 {
+		t.Fatalf("LatestVersion() = %d, want 334", LatestVersion())
 	}
 }
 

@@ -280,6 +280,9 @@ type ManagementHandlerOptions struct {
 	// BearerDocumentOnly answers 404 on the bearer entry point (ServeHTTP)
 	// for the routes only the Console uses: the public bearer server sets it.
 	BearerDocumentOnly bool
+	// DisplayCodes lets the bearer entry point take 12-digit Workspace and
+	// Network IDs in paths (schema 334); nil takes public IDs only.
+	DisplayCodes TenantDisplayCodes
 	// Invitations invite people by email; nil answers 503.
 	Invitations               InvitationManager
 	PolicyApprovals           PolicyApprovalWorkflow

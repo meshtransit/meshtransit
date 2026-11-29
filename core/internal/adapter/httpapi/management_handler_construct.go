@@ -72,6 +72,7 @@ type ManagementHandler struct {
 	deviceInventory           SessionDeviceInventory
 	bearerDocumentOnly        bool
 	bearerRoutes              *bearerRouteTable
+	displayCodes              *displayCodeTranslator
 	invitations               InvitationManager
 	policyApprovals           PolicyApprovalWorkflow
 	policyApprovalCatalog     PolicyApprovalCatalog
@@ -136,6 +137,10 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 		return nil, errors.Join(ErrInvalidManagementHandler, err)
 	}
 	var bearerRoutes *bearerRouteTable
+	var displayCodes *displayCodeTranslator
+	if options.BearerDocumentOnly && options.DisplayCodes != nil {
+		displayCodes = newDisplayCodeTranslator(options.DisplayCodes)
+	}
 	if options.BearerDocumentOnly {
 		if bearerRoutes, err = newBearerRouteTable(); err != nil {
 			return nil, errors.Join(ErrInvalidManagementHandler, err)
@@ -200,6 +205,7 @@ func NewManagementHandler(options ManagementHandlerOptions) (*ManagementHandler,
 		deviceInventory:           options.DeviceInventory,
 		bearerDocumentOnly:        options.BearerDocumentOnly,
 		bearerRoutes:              bearerRoutes,
+		displayCodes:              displayCodes,
 		invitations:               options.Invitations,
 		policyApprovals:           options.PolicyApprovals,
 		policyApprovalCatalog:     options.PolicyApprovalCatalog,

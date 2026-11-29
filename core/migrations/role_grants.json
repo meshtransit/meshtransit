@@ -342,6 +342,7 @@
       "mesh_ops.resolve_oidc_login_subject_v2",
       "mesh_ops.resolve_registration_intake_scope",
       "mesh_ops.resolve_share_target_v1",
+      "mesh_ops.resolve_tenant_display_code_v1",
       "mesh_ops.resume_kubernetes_gateway_token_ratchet_v1",
       "mesh_ops.revoke_api_key_v3",
       "mesh_ops.revoke_device_v2",

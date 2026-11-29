@@ -29,8 +29,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -465,8 +464,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -969,8 +967,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -978,8 +975,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -1085,8 +1081,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -1094,8 +1089,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -1159,8 +1153,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -1241,8 +1234,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           },
           {
@@ -1250,8 +1242,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/TenantID"
             }
           }
         ],
@@ -10053,7 +10044,7 @@
         "in": "path",
         "required": true,
         "schema": {
-          "$ref": "#/components/schemas/PublicID"
+          "$ref": "#/components/schemas/TenantID"
         }
       },
       "NetworkID": {
@@ -10061,7 +10052,7 @@
         "in": "path",
         "required": true,
         "schema": {
-          "$ref": "#/components/schemas/PublicID"
+          "$ref": "#/components/schemas/TenantID"
         }
       },
       "DeviceID": {
@@ -12230,6 +12221,11 @@
         "type": "string",
         "format": "uuid",
         "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      },
+      "TenantID": {
+        "type": "string",
+        "pattern": "^([0-9]{12}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$",
+        "description": "The 12-digit Workspace or Network ID shown in the Console, e.g. 073438549244. The bearer API turns it into the tenant before any authority check; an ID the caller may not see answers 404 like an unknown one."
       },
       "RevokeDeviceRequest": {
         "type": "object",

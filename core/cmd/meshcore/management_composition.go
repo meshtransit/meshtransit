@@ -149,6 +149,13 @@ func composeManagementAPIWithKeys(
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
 	}
+	// People name Workspaces and Networks by their 12-digit IDs (schema 334).
+	displayCodes, err := postgresadapter.NewTenantDisplayCodeStore(runtimePool, postgresadapter.AccountSessionOptions{
+		StatementTimeout: managementStatementTimeout, IdleTimeout: managementTransactionIdle,
+	})
+	if err != nil {
+		return nil, nil, errors.Join(errInvalidManagementComposition, err)
+	}
 	reads, err := composeManagementReads(runtimePool)
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)
@@ -503,6 +510,7 @@ func composeManagementAPIWithKeys(
 		AuditHistory:          reads.auditTrail,
 		AuditExports:          reads.auditExports,
 		BearerDocumentOnly:    true,
+		DisplayCodes:          displayCodes,
 	})
 	if err != nil {
 		return nil, nil, errors.Join(errInvalidManagementComposition, err)

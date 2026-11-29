@@ -766,6 +766,7 @@ func Catalog() []Migration {
 		newMigration(332, "Seal v3 covers the API key behind an audit event; keys may export audit",
 			auditSealV3SQL),
 		newMigration(333, "A Deployment entitlement may carry the api_keys capability", entitlementAPIKeysSQL),
+		newMigration(334, "The API resolves the 12-digit Workspace and Network IDs", tenantDisplayCodeLookupSQL),
 	}
 }
 
@@ -1544,3 +1545,6 @@ var auditSealV3SQL string
 
 //go:embed 000333_entitlement_api_keys_capability.up.sql
 var entitlementAPIKeysSQL string
+
+//go:embed 000334_tenant_display_code_lookup.up.sql
+var tenantDisplayCodeLookupSQL string

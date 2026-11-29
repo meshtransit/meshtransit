@@ -76,7 +76,32 @@ var (
 
 // ServeHTTP exposes the versioned management API without accepting browser cookies.
 func (handler *ManagementHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	if handler != nil && handler.displayCodes != nil {
+		translated, err := handler.displayCodes.translate(request)
+		if err != nil {
+			handler.writeEntryUnavailable(response, err)
+			return
+		}
+		request = translated
+	}
 	handler.serveHTTP(response, request, nil)
+}
+
+// writeEntryUnavailable answers a request that could not be read before
+// routing, such as a failed display code lookup.
+func (handler *ManagementHandler) writeEntryUnavailable(response http.ResponseWriter, cause error) {
+	correlationID, err := handler.correlationIDs.NewID()
+	if err != nil || !correlationID.IsValid() {
+		http.Error(response, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	handler.logger.Warn("display code lookup failed", "error_code", "display_code_lookup_failure",
+		"correlation_id", correlationID.String(), "busy", errors.Is(cause, errDisplayCodeBusy))
+	setManagementSecurityHeaders(response.Header(), correlationID)
+	writeManagementError(context.Background(), handler.logger, response, correlationID, managementError{
+		Status: http.StatusServiceUnavailable, Code: "temporarily_unavailable",
+		Message: "the request could not be routed; try again", Retryable: true,
+	})
 }
 
 // A private browser admission verifies its own transport/proof and uses these
